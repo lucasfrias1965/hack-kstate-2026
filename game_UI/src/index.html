@@ -4,11 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Krampus Grimoire IDE</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-theme="booklet">
     <header class="topbar">
-      <div class="brand">Wizard's Grimoire</div>
+      <div class="brand-wrap">
+        <span id="grimoireTitle" class="brand" spellcheck="false">Wizard's Grimoire</span>
+        <button id="editTitleBtn" class="rename-btn" title="Rename Grimoire" aria-label="Rename Grimoire">✎</button>
+      </div>
 
       <nav class="tabs" id="tabs">
         <button class="tab active" data-key="i">[I] Slot 1</button>
@@ -18,35 +27,76 @@
       </nav>
 
       <div class="actions">
-        <span class="mana-badge" id="manaBadge">Mana: --</span>
-        <button id="themeBtn" class="btn-secondary">Switch to Standard IDE</button>
-        <button id="syncBtn" class="btn-primary">Compile &amp; Sync</button>
+        <div class="mana-meter" id="manaMeter" title="Spell Mana Cost (Max 20)">
+          <div class="mana-liquid" id="manaLiquid"></div>
+          <span class="mana-label" id="manaLabel">Mana: 0 / 20</span>
+        </div>
+        <button id="syncBtn" class="btn-primary">Etch Spells</button>
       </div>
     </header>
 
     <main class="workspace">
-      <aside id="referencePane" class="reference-pane">
-    <div class="pane-header">
-      <span>Spell Reference</span>
-      <button id="toggleRefBtn" aria-expanded="true" title="Collapse Reference">«</button>
-      </div>
-      <div class="pane-content">
-        <ul>
-          <li><code>name "Title"</code> — Spell name</li>
-          <li><code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
-          <li><code>projectile range=4 damage=8 persistent=true</code> — Piercing/lingering bolt (1–2 mana)</li>          
-          <li><code>aoe radius=2 damage=10</code> — Area blast (2 mana)</li>
-          <li><code>apply "freeze" duration=2</code> — Status effect (1 mana)</li>
-        </ul>
-        <p class="hint">Minimum mana cost per spell is <strong>1</strong>. Leave a slot empty to unbind it.</p>
-        </div>
-      </aside>
-
-      <section class="editor-pane">
+      <section class="editor-pane" data-page="i">
         <div id="editor"></div>
-        <footer class="statusbar" id="statusBar">Ready — edit a spell and click Compile &amp; Sync.</footer>
+        <footer class="statusbar" id="statusBar">
+          Ready — inscribe a spell and click Etch Spells.
+        </footer>
       </section>
     </main>
+
+    <!-- Bottom-Right Floating Controls -->
+    <div class="floating-controls">
+      <button id="infoBtn" class="fab" title="Spell Reference" aria-label="Spell Reference">ⓘ</button>
+      <button id="settingsBtn" class="fab" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+
+    <!-- Spell Reference Modal -->
+    <div id="infoModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Arcane Inscription Reference</h2>
+          <button class="close-modal" data-close="infoModal">✕</button>
+        </div>
+        <div class="modal-body">
+          <ul>
+            <li><code>name "Title"</code> — Spell name</li>
+            <li><code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
+            <li><code>projectile range=4 damage=8 persistent=true</code> — Piercing bolt (+1 mana per 4 dmg, +1 if persistent)</li>
+            <li><code>aoe radius=2 damage=10</code> — Area blast (+2 base mana, +1 per 4 dmg)</li>
+            <li><code>apply "freeze" duration=2</code> — Status effect (+1 mana)</li>
+          </ul>
+          <p class="hint">
+            Maximum mana capacity is <strong>20</strong>. Minimum cost per active spell is <strong>1</strong>.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Grimoire Settings</h2>
+          <button class="close-modal" data-close="settingsModal">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="setting-row">
+            <div>
+              <strong>Appearance Mode</strong>
+              <p class="hint">Switch between worn leather parchment and soft slate IDE.</p>
+            </div>
+            <button id="themeBtn" class="btn-secondary">Switch to Soft IDE</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Restore Starter Spells</strong>
+              <p class="hint">Reset all four hotkey slots to default inscriptions.</p>
+            </div>
+            <button id="resetBtn" class="btn-danger">Reset Spells</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="main.js"></script>
   </body>

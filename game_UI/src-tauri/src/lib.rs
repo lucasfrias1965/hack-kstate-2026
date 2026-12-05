@@ -1,19 +1,15 @@
-// Split a WebSocket stream into separate write (SinkExt) and read (StreamExt) halves
 use futures_util::{SinkExt, StreamExt};
-// Macros that auto-generate JSON <-> Rust struct conversion code
 use serde::{Deserialize, Serialize};
-// Thread-safe boolean (AtomicBool) and shared reference-counted pointer (Arc)
-use std::sync::Arc;
-// Tauri traits: Emitter lets us push events to JS; State reads shared app state
-use tauri::State;
-// Async TCP listener to accept incoming connections from Python
-use tokio::net::TcpListener;
-// Async pipe (mpsc) and async lock (Mutex) for safe cross-task communication
-use tokio::sync::{mpsc, Mutex};
-// WebSocket upgrade helper and message enum
-use tokio_tungstenite::{accept_async, tungstenite::Message};
-// HashMap for storing compiled spells by hotkey
 use std::collections::HashMap;
+use std::sync::Arc;
+use tauri::State;
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, Mutex};
+use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+const MAX_MANA: u32 = 20;
+
+// --- 1. DATA STRUCTURES ---
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -42,7 +38,7 @@ struct SyncSpellsMsg {
 
 struct AppState {
     to_python: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
-    last_sync_json: Arc<Mutex<Option<String>>>, // Re-sent automatically if Python reconnects
+    last_sync_json: Arc<Mutex<Option<String>>>, // Cached so Python gets spells if it connects late
 }
 
 // --- 3. SPELL PARSER (LINE-BY-LINE COMPILER) ---
@@ -63,6 +59,7 @@ fn parse_kv_u32(tokens: &[&str], key: &str, default: u32) -> u32 {
     }
     default
 }
+
 fn parse_kv_bool(tokens: &[&str], key: &str, default: bool) -> bool {
     for tok in tokens {
         if let Some((k, v)) = tok.split_once('=') {
@@ -84,7 +81,7 @@ fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String
         let line_num = idx + 1;
         let line = raw_line.trim();
 
-        // Skip blank lines and Python-style comments
+        // Skip blank lines and comments
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -113,13 +110,15 @@ fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String
                 let damage = parse_kv_u32(&parts[1..], "damage", 8);
                 let persistent = parse_kv_bool(&parts[1..], "persistent", false);
                 effects.push(SpellEffect::Projectile { range, damage, persistent });
-                raw_mana += if persistent { 2 } else { 1 };
+                // +1 mana per 4 damage (rounded up), +1 if persistent
+                raw_mana += damage.div_ceil(4) + if persistent { 1 } else { 0 };
             }
             "aoe" => {
                 let radius = parse_kv_u32(&parts[1..], "radius", 2);
                 let damage = parse_kv_u32(&parts[1..], "damage", 10);
                 effects.push(SpellEffect::Aoe { radius, damage });
-                raw_mana += 2;
+                // +2 base AoE cost, +1 mana per 4 damage
+                raw_mana += damage.div_ceil(4) + 2;
             }
             "apply" => {
                 let effect = strip_quotes(parts.get(1).unwrap_or(&"freeze"));
@@ -136,15 +135,27 @@ fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String
         }
     }
 
-    // Empty editor slot -> hotkey is unassigned
+    // Empty slot unbinds the hotkey
     if effects.is_empty() {
         return Ok(None);
+    }
+
+    // Enforce minimum 1 mana and maximum 20 mana
+    let mana_cost = raw_mana.max(1);
+    if mana_cost > MAX_MANA {
+        return Err(format!(
+            "[{}] '{}' costs {} mana (max allowed is {})",
+            hotkey.to_uppercase(),
+            name,
+            mana_cost,
+            MAX_MANA
+        ));
     }
 
     Ok(Some(CompiledSpell {
         name,
         element,
-        mana_cost: raw_mana.max(1), // Enforce minimum mana cost of 1
+        mana_cost,
         effects,
     }))
 }
@@ -170,7 +181,7 @@ async fn sync_spells(
     })
     .map_err(|e| e.to_string())?;
 
-    // Save latest compiled spells so Python gets them even if it connects later
+    // Cache latest payload for reconnecting Python clients
     *state.last_sync_json.lock().await = Some(payload.clone());
 
     // Push to Python immediately if connected
@@ -197,6 +208,7 @@ pub fn run() {
             last_sync_json,
         })
         .setup(move |_app| {
+            // Start local WebSocket server for the Python 3D game
             tauri::async_runtime::spawn(async move {
                 let listener = TcpListener::bind("127.0.0.1:9001")
                     .await
@@ -211,13 +223,14 @@ pub fn run() {
                         let (mut ws_write, mut ws_read) = ws_stream.split();
                         let (tx_out, mut rx_out) = mpsc::unbounded_channel::<String>();
 
-                        // If spells were already compiled, push them to Python right away
+                        // Send cached spells immediately on connect
                         if let Some(cached) = last_sync_conn.lock().await.clone() {
                             let _ = tx_out.send(cached);
                         }
 
                         *to_python_conn.lock().await = Some(tx_out);
 
+                        // Forward outgoing messages to WebSocket
                         let writer = tauri::async_runtime::spawn(async move {
                             while let Some(msg) = rx_out.recv().await {
                                 if ws_write.send(Message::Text(msg.into())).await.is_err() {
@@ -226,7 +239,7 @@ pub fn run() {
                             }
                         });
 
-                        // Keep connection alive until Python disconnects
+                        // Keep connection open until Python disconnects
                         while let Some(Ok(_)) = ws_read.next().await {}
 
                         writer.abort();
@@ -241,7 +254,7 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
-
+// --- 6. UNIT TESTS ---
 
 #[cfg(test)]
 mod tests {
@@ -250,7 +263,6 @@ mod tests {
     #[test]
     fn parses_persistent_projectile_and_mana() {
         let code = r#"
-            # My frost spell
             name "Evergreen Spear"
             element "frost"
             projectile range=6 damage=10 persistent=true
@@ -260,8 +272,19 @@ mod tests {
         let spell = parse_spell("i", code).unwrap().expect("expected Some(spell)");
         assert_eq!(spell.name, "Evergreen Spear");
         assert_eq!(spell.element, "frost");
-        assert_eq!(spell.mana_cost, 3); // 2 (persistent projectile) + 1 (apply)
+        assert_eq!(spell.mana_cost, 5); // ceil(10/4)=3 + 1 (persistent) + 1 (apply)
         assert_eq!(spell.effects.len(), 2);
+    }
+
+    #[test]
+    fn rejects_spells_over_max_mana() {
+        let code = r#"
+            name "Overcharged Nova"
+            aoe radius=5 damage=80
+        "#;
+
+        let err = parse_spell("k", code).unwrap_err();
+        assert!(err.contains("max allowed is 20"));
     }
 
     #[test]
