@@ -2,38 +2,52 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="stylesheet" href="styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tauri App</title>
-    <script type="module" src="/main.js" defer></script>
+    <title>Krampus Grimoire IDE</title>
+    <link rel="stylesheet" href="styles.css" />
   </head>
+  <body data-theme="booklet">
+    <header class="topbar">
+      <div class="brand">Wizard's Grimoire</div>
 
-  <body>
-    <main class="container">
-      <h1>Welcome to Tauri</h1>
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-key="i">[I] Slot 1</button>
+        <button class="tab" data-key="j">[J] Slot 2</button>
+        <button class="tab" data-key="k">[K] Slot 3</button>
+        <button class="tab" data-key="l">[L] Slot 4</button>
+      </nav>
 
-      <div class="row">
-        <a href="https://tauri.app" target="_blank">
-          <img src="/assets/tauri.svg" class="logo tauri" alt="Tauri logo" />
-        </a>
-        <a
-          href="https://developer.mozilla.org/en-US/docs/Web/JavaScript"
-          target="_blank"
-        >
-          <img
-            src="/assets/javascript.svg"
-            class="logo vanilla"
-            alt="JavaScript logo"
-          />
-        </a>
+      <div class="actions">
+        <span class="mana-badge" id="manaBadge">Mana: --</span>
+        <button id="themeBtn" class="btn-secondary">Switch to Standard IDE</button>
+        <button id="syncBtn" class="btn-primary">Compile &amp; Sync</button>
       </div>
-      <p>Click on the Tauri logo to learn more about the framework</p>
+    </header>
 
-      <form class="row" id="greet-form">
-        <input id="greet-input" placeholder="Enter a name..." />
-        <button type="submit">Greet</button>
-      </form>
-      <p id="greet-msg"></p>
+    <main class="workspace">
+      <aside id="referencePane" class="reference-pane">
+    <div class="pane-header">
+      <span>Spell Reference</span>
+      <button id="toggleRefBtn" aria-expanded="true" title="Collapse Reference">«</button>
+      </div>
+      <div class="pane-content">
+        <ul>
+          <li><code>name "Title"</code> — Spell name</li>
+          <li><code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
+          <li><code>projectile range=4 damage=8 persistent=true</code> — Piercing/lingering bolt (1–2 mana)</li>          
+          <li><code>aoe radius=2 damage=10</code> — Area blast (2 mana)</li>
+          <li><code>apply "freeze" duration=2</code> — Status effect (1 mana)</li>
+        </ul>
+        <p class="hint">Minimum mana cost per spell is <strong>1</strong>. Leave a slot empty to unbind it.</p>
+        </div>
+      </aside>
+
+      <section class="editor-pane">
+        <div id="editor"></div>
+        <footer class="statusbar" id="statusBar">Ready — edit a spell and click Compile &amp; Sync.</footer>
+      </section>
     </main>
+
+    <script type="module" src="main.js"></script>
   </body>
 </html>
