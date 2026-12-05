@@ -1,10 +1,9 @@
 :root {
-  /* Candlelit Leather, Deep Yellowed & Cracked Parchment */
   --bg: rgb(22, 10, 5);
   --bar: rgb(38, 15, 9);
-  --page: rgb(219, 184, 118);
-  --text: rgb(28, 14, 5);
-  --muted: rgb(88, 54, 24);
+  --page: rgb(226, 192, 126);
+  --text: rgb(26, 12, 4);
+  --muted: rgb(84, 50, 20);
   --border: rgb(96, 54, 24);
   --gold: goldenrod;
   --accent: firebrick;
@@ -42,36 +41,150 @@ body {
   color: var(--text);
   font: 18px var(--font-body);
   position: relative;
+  overflow: hidden;
 }
 
-/* Dark Worn Leather + Flickering Candlelight Ambient Vignette */
+/* Dark Worn Leather Desk */
 body[data-theme="booklet"] {
   background-image:
-    radial-gradient(circle at 48% 42%, rgba(255, 175, 75, 0.14), rgba(10, 4, 2, 0.88) 85%),
+    radial-gradient(circle at 28% 34%, rgba(255, 175, 75, 0.16), rgba(10, 4, 2, 0.92) 85%),
     url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='l'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4'/%3E%3CfeColorMatrix values='0.3 0 0 0 0.12 0 0.14 0 0 0.04 0 0 0.08 0 0.02 0 0 0 0.5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23l)'/%3E%3C/svg%3E");
 }
 
-/* Warm Candlelight Halo Flicker Overlay */
-@keyframes candleFlicker {
-  0%, 100% { opacity: 0.92; transform: scale(1); }
-  25% { opacity: 1; transform: scale(1.015); }
-  50% { opacity: 0.86; transform: scale(0.99); }
-  75% { opacity: 0.96; transform: scale(1.01); }
+/* Idle micro-flickers punctuated by sweeping breeze waves */
+@keyframes candleWave {
+  /* Calm idle with tiny wick micro-flickers (0% - 58%) */
+  0%, 100% {
+    opacity: 0.93;
+    transform: translate(0, 0) skewX(0deg) rotate(0deg);
+  }
+  11% {
+    opacity: 0.87;
+    transform: translate(-4px, 2px) skewX(-0.9deg) rotate(-0.2deg);
+  }
+  13% {
+    opacity: 0.95;
+    transform: translate(3px, -1px) skewX(0.7deg) rotate(0.15deg);
+  }
+  26% {
+    opacity: 0.89;
+    transform: translate(5px, -2px) skewX(1.1deg) rotate(0.3deg);
+  }
+  41% {
+    opacity: 0.86;
+    transform: translate(-6px, 3px) skewX(-1.3deg) rotate(-0.3deg);
+  }
+  43% {
+    opacity: 0.94;
+    transform: translate(2px, -1px) skewX(0.5deg) rotate(0.1deg);
+  }
+  58% {
+    opacity: 0.93;
+    transform: translate(0, 0) skewX(0deg) rotate(0deg);
+  }
+
+  /* Breeze 1: Sweeping wave across the book */
+  61% {
+    opacity: 0.72;
+    transform: translate(-34px, 10px) skewX(-6.5deg) rotate(-1.6deg);
+  }
+  64% {
+    opacity: 0.98;
+    transform: translate(26px, -8px) skewX(5.2deg) rotate(1.3deg);
+  }
+  67% {
+    opacity: 0.68;
+    transform: translate(-22px, 7px) skewX(-4.4deg) rotate(-1.1deg);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translate(12px, -4px) skewX(2.4deg) rotate(0.6deg);
+  }
+  73% {
+    opacity: 0.92;
+    transform: translate(0, 0) skewX(0deg) rotate(0deg);
+  }
+
+  /* Second idle plateau with tiny twitch (73% - 89%) */
+  80% {
+    opacity: 0.88;
+    transform: translate(-4px, 2px) skewX(-0.8deg) rotate(-0.2deg);
+  }
+  82% {
+    opacity: 0.95;
+    transform: translate(3px, -1px) skewX(0.6deg) rotate(0.15deg);
+  }
+  89% {
+    opacity: 0.93;
+    transform: translate(2px, -1px) skewX(0.4deg) rotate(0.1deg);
+  }
+
+  /* Breeze 2: Gentle wave */
+  92% {
+    opacity: 0.76;
+    transform: translate(28px, 6px) skewX(5.5deg) rotate(1.2deg);
+  }
+  95% {
+    opacity: 0.86;
+    transform: translate(-14px, -3px) skewX(-2.8deg) rotate(-0.6deg);
+  }
 }
 
+@keyframes candleSway {
+  0%, 100% {
+    transform: translateX(0) scaleX(1);
+  }
+  33% {
+    transform: translateX(18px) scaleX(1.06);
+  }
+  66% {
+    transform: translateX(-16px) scaleX(0.95);
+  }
+}
+
+/* Directional shadows cast down-right away from the upper-left candle */
+@keyframes candleShadow {
+  0%, 58%, 73%, 100% {
+    filter:
+      drop-shadow(10px 14px 12px rgba(12, 5, 1, 0.78))
+      drop-shadow(22px 28px 28px rgba(6, 2, 0, 0.85));
+  }
+  12%, 42% {
+    filter:
+      drop-shadow(12px 16px 13px rgba(12, 5, 1, 0.82))
+      drop-shadow(25px 31px 30px rgba(6, 2, 0, 0.88));
+  }
+  61%, 67% {
+    filter:
+      drop-shadow(18px 22px 16px rgba(12, 5, 1, 0.88))
+      drop-shadow(34px 40px 36px rgba(6, 2, 0, 0.94));
+  }
+  64%, 92% {
+    filter:
+      drop-shadow(6px 10px 10px rgba(12, 5, 1, 0.72))
+      drop-shadow(16px 22px 24px rgba(6, 2, 0, 0.8));
+  }
+}
+
+/* Crisp off-center candle cone: clearly lights the book without washing out text */
 body[data-theme="booklet"]::after {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: -10%;
   pointer-events: none;
-  z-index: 15;
+  z-index: 4;
+  will-change: transform, opacity;
+  mix-blend-mode: multiply;
   background: radial-gradient(
-    circle at 45% 38%,
-    rgba(255, 196, 102, 0.14) 0%,
-    rgba(255, 140, 40, 0.06) 38%,
-    rgba(14, 6, 2, 0.48) 100%
+    ellipse 68% 62% at 28% 36%,
+    rgba(255, 244, 214, 1) 0%,
+    rgba(255, 224, 165, 0.96) 44%,
+    rgba(218, 164, 88, 0.84) 70%,
+    rgba(92, 48, 16, 0.52) 100%
   );
-  animation: candleFlicker 4.5s infinite ease-in-out;
+  animation:
+    candleWave 18s infinite ease-in-out,
+    candleSway 23s infinite ease-in-out alternate;
 }
 
 button {
@@ -98,7 +211,7 @@ button:hover {
   color: wheat;
   border-bottom: 3px solid var(--gold);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
-  z-index: 5;
+  z-index: 10;
 }
 
 body[data-theme="ide"] .topbar {
@@ -108,10 +221,15 @@ body[data-theme="ide"] .topbar {
 
 .brand-wrap,
 .tabs,
-.actions {
+.actions,
+.btn-group {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.btn-group {
+  gap: 8px;
 }
 
 .brand-wrap,
@@ -128,7 +246,6 @@ body[data-theme="ide"] .actions {
   margin-left: auto;
 }
 
-/* Title: Clean until pencil is clicked */
 .brand {
   font: 700 19px var(--font-display);
   padding: 2px 4px;
@@ -194,7 +311,7 @@ body[data-theme="ide"] .tab.active {
   color: var(--text);
 }
 
-/* Deep Coarse Obsidian "Etch Spells" Button */
+/* Primary Action Button */
 .btn-primary {
   background: var(--accent);
   border-color: var(--gold);
@@ -260,13 +377,17 @@ body[data-theme="booklet"] .btn-primary:active {
   text-shadow: 0 1px 3px black;
 }
 
-/* Workspace & Persistent Stacked Faux Pages */
+/* Workspace & Faux Pages with Candlelight Cast Shadows */
 .workspace {
   flex: 1;
   display: flex;
   min-height: 0;
   padding: 18px 32px 24px;
   position: relative;
+}
+
+body[data-theme="booklet"] .workspace {
+  animation: candleShadow 18s infinite ease-in-out;
 }
 
 body[data-theme="ide"] .workspace {
@@ -281,16 +402,16 @@ body[data-theme="booklet"] .workspace::after {
 }
 
 body[data-theme="booklet"] .workspace::before {
-  inset: 25px 38px 15px 22px;
-  background: rgb(124, 86, 40);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.85);
+  inset: 26px 34px 14px 24px;
+  background: linear-gradient(135deg, rgb(134, 92, 42), rgb(82, 50, 18));
+  box-shadow: 14px 18px 28px rgba(0, 0, 0, 0.9);
   z-index: 0;
 }
 
 body[data-theme="booklet"] .workspace::after {
-  inset: 21px 35px 19px 27px;
-  background: rgb(166, 122, 64);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  inset: 22px 32px 18px 28px;
+  background: linear-gradient(135deg, rgb(172, 126, 66), rgb(118, 78, 34));
+  box-shadow: 8px 10px 16px rgba(18, 8, 2, 0.65);
   z-index: 1;
 }
 
@@ -307,51 +428,65 @@ body[data-theme="booklet"] .workspace::after {
   z-index: 2;
 }
 
-/* Intense Yellowed, Cracked & Candlelit Parchment Page */
+/* Far Deeper Cuts & Torn Corners per Page */
 body[data-theme="booklet"] .editor-pane {
   border: none;
   clip-path: polygon(
-    0% 14px, 14px 0%, 34% 0%, 35.5% 9px, 37% 0%, calc(100% - 16px) 0%, 100% 16px,
-    100% 28%, calc(100% - 11px) 30%, 100% 32%, 100% calc(100% - 14px), calc(100% - 14px) 100%,
-    64% 100%, 62.5% calc(100% - 10px), 61% 100%, 14px 100%, 0% calc(100% - 14px),
-    0% 56%, 9px 54.5%, 0% 53%
+    0% 42px, 42px 0%,
+    29% 0%, 33.5% 58px, 36.5% 22px, 40% 0%,
+    calc(100% - 56px) 0%, 100% 56px,
+    100% 24%, calc(100% - 64px) 28.5%, calc(100% - 26px) 32%, 100% 36%,
+    100% calc(100% - 48px), calc(100% - 48px) 100%,
+    68% 100%, 64% calc(100% - 56px), 61% calc(100% - 24px), 57.5% 100%,
+    44px 100%, 0% calc(100% - 44px),
+    0% 62%, 48px 57%, 18px 54%, 0% 50%
   );
   background-image:
-    /* Warm candle pool in center + heavy charred/yellowed edges */
-    radial-gradient(ellipse at 45% 40%, rgba(255, 224, 155, 0.45) 18%, rgba(196, 142, 56, 0.48) 68%, rgba(88, 46, 12, 0.82) 100%),
-    /* Book spine & outer edge shadow */
-    linear-gradient(90deg, rgba(64, 32, 8, 0.58), transparent 14%, transparent 88%, rgba(72, 36, 10, 0.58)),
-    /* Fine age cracks / craze lines across the parchment */
-    url("data:image/svg+xml,%3Csvg viewBox='0 0 300 300' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='cracks'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.035' numOctaves='4' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.18  0 0 0 0 0.05  0 0 0 0.28 -0.06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23cracks)'/%3E%3C/svg%3E"),
-    /* Heavy fibrous paper grain */
-    url("data:image/svg+xml,%3Csvg viewBox='0 0 250 250' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.06' numOctaves='5'/%3E%3CfeColorMatrix values='0 0 0 0 0.58 0 0 0 0 0.38 0 0 0 0 0.14 0 0 0 0.30 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
+    radial-gradient(ellipse at 32% 36%, rgba(255, 236, 185, 0.55) 24%, rgba(206, 154, 68, 0.35) 68%, rgba(92, 48, 14, 0.72) 100%),
+    linear-gradient(90deg, rgba(64, 32, 8, 0.52), transparent 12%, transparent 90%, rgba(72, 36, 10, 0.52)),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 300 300' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='cracks'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.035' numOctaves='4' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.18  0 0 0 0 0.05  0 0 0 0.25 -0.06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23cracks)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 250 250' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.06' numOctaves='5'/%3E%3CfeColorMatrix values='0 0 0 0 0.58 0 0 0 0 0.38 0 0 0 0 0.14 0 0 0 0.28 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
 }
 
-/* Distinct Page Notches & Yellowing Tones per Tab */
 body[data-theme="booklet"] .editor-pane[data-page="j"] {
-  background-color: rgb(212, 174, 106);
+  background-color: rgb(218, 182, 114);
   clip-path: polygon(
-    0% 10px, 10px 0%, 48% 0%, 49.5% 11px, 51% 0%, calc(100% - 18px) 0%, 100% 18px,
-    100% 42%, calc(100% - 9px) 43.5%, 100% 45%, 100% calc(100% - 12px), calc(100% - 12px) 100%,
-    31% 100%, 29.5% calc(100% - 9px), 28% 100%, 16px 100%, 0% calc(100% - 16px)
+    0% 34px, 34px 0%,
+    44% 0%, 48.5% 62px, 51.5% 24px, 55% 0%,
+    calc(100% - 62px) 0%, 100% 62px,
+    100% 38%, calc(100% - 58px) 42.5%, calc(100% - 22px) 46%, 100% 50%,
+    100% calc(100% - 42px), calc(100% - 42px) 100%,
+    36% 100%, 31.5% calc(100% - 54px), 28.5% calc(100% - 20px), 25% 100%,
+    52px 100%, 0% calc(100% - 52px),
+    0% 74%, 44px 69%, 0% 64%
   );
 }
 
 body[data-theme="booklet"] .editor-pane[data-page="k"] {
-  background-color: rgb(224, 190, 124);
+  background-color: rgb(228, 196, 130);
   clip-path: polygon(
-    0% 16px, 16px 0%, 24% 0%, 25.5% 8px, 27% 0%, calc(100% - 12px) 0%, 100% 12px,
-    100% 62%, calc(100% - 12px) 64%, 100% 66%, 100% calc(100% - 18px), calc(100% - 18px) 100%,
-    74% 100%, 72.5% calc(100% - 11px), 71% 100%, 12px 100%, 0% calc(100% - 12px)
+    0% 54px, 54px 0%,
+    20% 0%, 24% 52px, 27% 18px, 30.5% 0%,
+    calc(100% - 44px) 0%, 100% 44px,
+    100% 58%, calc(100% - 68px) 63%, calc(100% - 28px) 67%, 100% 71%,
+    100% calc(100% - 58px), calc(100% - 58px) 100%,
+    78% 100%, 74% calc(100% - 60px), 71% calc(100% - 24px), 67.5% 100%,
+    40px 100%, 0% calc(100% - 40px),
+    0% 36%, 46px 31%, 0% 26%
   );
 }
 
 body[data-theme="booklet"] .editor-pane[data-page="l"] {
-  background-color: rgb(208, 168, 98);
+  background-color: rgb(214, 176, 106);
   clip-path: polygon(
-    0% 12px, 12px 0%, 66% 0%, 67.5% 10px, 69% 0%, calc(100% - 14px) 0%, 100% 14px,
-    100% 19%, calc(100% - 8px) 20.5%, 100% 22%, 100% calc(100% - 15px), calc(100% - 15px) 100%,
-    44% 100%, 42.5% calc(100% - 8px), 41% 100%, 18px 100%, 0% calc(100% - 18px)
+    0% 40px, 40px 0%,
+    62% 0%, 66% 58px, 69% 20px, 72.5% 0%,
+    calc(100% - 52px) 0%, 100% 52px,
+    100% 15%, calc(100% - 54px) 19.5%, calc(100% - 20px) 22.5%, 100% 27%,
+    100% calc(100% - 52px), calc(100% - 52px) 100%,
+    48% 100%, 44% calc(100% - 52px), 41% calc(100% - 20px), 37.5% 100%,
+    58px 100%, 0% calc(100% - 58px),
+    0% 48%, 50px 43%, 20px 40%, 0% 35%
   );
 }
 
@@ -367,21 +502,19 @@ body[data-theme="booklet"] .editor-pane.page-turning {
 #editor {
   flex: 1;
   overflow: auto;
-  padding: 14px 20px;
+  padding: 18px 28px;
 }
 
-.cm-editor {
-  height: 100%;
-  background: transparent !important;
-  font-family: var(--font-code) !important;
-  font-size: 19px;
-}
-
+.cm-editor,
 .cm-content,
 .cm-line {
   background: transparent !important;
   font-family: var(--font-code) !important;
   font-size: 19px;
+}
+
+.cm-editor {
+  height: 100%;
 }
 
 .cm-editor.cm-focused {
@@ -394,7 +527,6 @@ body[data-theme="ide"] .cm-line {
   font-size: 14px;
 }
 
-/* Fix white full-height strip: only highlight the single active line softly */
 .cm-gutters {
   background: transparent !important;
   color: var(--muted);
@@ -420,7 +552,7 @@ body[data-theme="ide"] .cm-activeLineGutter {
 }
 
 .statusbar {
-  padding: 8px 22px;
+  padding: 8px 34px;
   font-size: 15px;
   color: var(--muted);
   border-top: 1px solid rgba(96, 54, 24, 0.35);
@@ -436,7 +568,7 @@ body[data-theme="ide"] .statusbar.error {
   color: salmon;
 }
 
-/* Bottom-Right Floating Controls */
+/* Floating Controls */
 .floating-controls {
   position: fixed;
   right: 26px;

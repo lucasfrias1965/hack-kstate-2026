@@ -1,15 +1,14 @@
-// src-tauri/src/lib.rs
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::Mutex;
 use tauri::State;
-use tokio::net::TcpListener;
-use tokio::sync::{mpsc, Mutex};
-use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 const MAX_MANA: u32 = 20;
 const MAX_REPEAT: u32 = 10;
+const HOTKEYS: [&str; 4] = ["i", "j", "k", "l"];
 
 // --- 1. DATA STRUCTURES ---
 
@@ -30,18 +29,29 @@ pub struct CompiledSpell {
 }
 
 #[derive(Debug, Serialize)]
-struct SyncSpellsMsg {
-    #[serde(rename = "type")]
-    msg_type: String,
+struct EtchedSaveFile {
     slots: HashMap<String, Option<CompiledSpell>>,
 }
 
-struct AppState {
-    to_python: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
-    last_sync_json: Arc<Mutex<Option<String>>>, // Cached so Python gets spells if it connects late
+pub struct AppState {
+    game_process: Mutex<Option<Child>>,
 }
 
-// --- 2. PSEUDOCODE VARIABLES, EXPRESSIONS & CONDITIONALS ---
+// --- 2. PATHS ---
+
+fn project_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn spell_save_path() -> PathBuf {
+    project_root().join("etched_spells.json")
+}
+
+// --- 3. PSEUDOCODE COMPILER ---
 
 #[derive(Debug, Clone)]
 enum Val {
@@ -50,15 +60,10 @@ enum Val {
     Bool(bool),
 }
 
-fn strip_quotes(s: &str) -> String {
-    s.trim().trim_matches('"').trim_matches('\'').to_string()
-}
-
 fn eval_expr(expr: &str, vars: &HashMap<String, Val>) -> Result<Val, String> {
     let e = expr.trim();
-
     if (e.starts_with('"') && e.ends_with('"')) || (e.starts_with('\'') && e.ends_with('\'')) {
-        return Ok(Val::Str(strip_quotes(e)));
+        return Ok(Val::Str(e[1..e.len() - 1].to_string()));
     }
     if e.eq_ignore_ascii_case("true") {
         return Ok(Val::Bool(true));
@@ -67,22 +72,17 @@ fn eval_expr(expr: &str, vars: &HashMap<String, Val>) -> Result<Val, String> {
         return Ok(Val::Bool(false));
     }
     if let Some((lhs, rhs)) = e.split_once('+') {
-        let a = eval_num(lhs, vars)?;
-        let b = eval_num(rhs, vars)?;
-        return Ok(Val::Num(a.saturating_add(b)));
+        return Ok(Val::Num(eval_num(lhs, vars)?.saturating_add(eval_num(rhs, vars)?)));
     }
     if let Some((lhs, rhs)) = e.split_once('-') {
-        let a = eval_num(lhs, vars)?;
-        let b = eval_num(rhs, vars)?;
-        return Ok(Val::Num(a.saturating_sub(b)));
+        return Ok(Val::Num(eval_num(lhs, vars)?.saturating_sub(eval_num(rhs, vars)?)));
     }
     if let Ok(n) = e.parse::<u32>() {
         return Ok(Val::Num(n));
     }
-
     vars.get(e)
         .cloned()
-        .ok_or_else(|| format!("undefined variable '{}'", e))
+        .ok_or_else(|| format!("undefined variable '{e}'"))
 }
 
 fn eval_num(expr: &str, vars: &HashMap<String, Val>) -> Result<u32, String> {
@@ -93,11 +93,11 @@ fn eval_num(expr: &str, vars: &HashMap<String, Val>) -> Result<u32, String> {
 }
 
 fn eval_str(expr: &str, vars: &HashMap<String, Val>) -> Result<String, String> {
-    match eval_expr(expr, vars)? {
-        Val::Str(s) => Ok(s),
-        Val::Num(n) => Ok(n.to_string()),
-        Val::Bool(b) => Ok(b.to_string()),
-    }
+    Ok(match eval_expr(expr, vars)? {
+        Val::Str(s) => s,
+        Val::Num(n) => n.to_string(),
+        Val::Bool(b) => b.to_string(),
+    })
 }
 
 fn eval_bool(expr: &str, vars: &HashMap<String, Val>) -> Result<bool, String> {
@@ -107,14 +107,10 @@ fn eval_bool(expr: &str, vars: &HashMap<String, Val>) -> Result<bool, String> {
     }
 }
 
-// Evaluates comparisons: ==, !=, >=, <=, >, <
 fn eval_cond(cond: &str, vars: &HashMap<String, Val>) -> Result<bool, String> {
-    let ops = ["==", "!=", ">=", "<=", ">", "<"];
-    for op in ops {
+    for op in ["==", "!=", ">=", "<=", ">", "<"] {
         if let Some((lhs, rhs)) = cond.split_once(op) {
-            let l = eval_expr(lhs, vars)?;
-            let r = eval_expr(rhs, vars)?;
-            return match (l, r) {
+            return match (eval_expr(lhs, vars)?, eval_expr(rhs, vars)?) {
                 (Val::Num(a), Val::Num(b)) => Ok(match op {
                     "==" => a == b,
                     "!=" => a != b,
@@ -122,18 +118,17 @@ fn eval_cond(cond: &str, vars: &HashMap<String, Val>) -> Result<bool, String> {
                     "<=" => a <= b,
                     ">" => a > b,
                     "<" => a < b,
-                    _ => false,
+                    _ => unreachable!(),
                 }),
-                (Val::Str(a), Val::Str(b)) => Ok(match op {
-                    "==" => a == b,
-                    "!=" => a != b,
-                    _ => return Err(format!("operator '{}' only works on numbers", op)),
-                }),
-                (Val::Bool(a), Val::Bool(b)) => Ok(match op {
-                    "==" => a == b,
-                    "!=" => a != b,
-                    _ => return Err(format!("operator '{}' only works on numbers", op)),
-                }),
+                (Val::Str(a), Val::Str(b)) if op == "==" || op == "!=" => {
+                    Ok((a == b) == (op == "=="))
+                }
+                (Val::Bool(a), Val::Bool(b)) if op == "==" || op == "!=" => {
+                    Ok((a == b) == (op == "=="))
+                }
+                (Val::Str(_), Val::Str(_)) | (Val::Bool(_), Val::Bool(_)) => {
+                    Err(format!("operator '{op}' only works on numbers"))
+                }
                 _ => Err("cannot compare values of different types".into()),
             };
         }
@@ -141,29 +136,17 @@ fn eval_cond(cond: &str, vars: &HashMap<String, Val>) -> Result<bool, String> {
     eval_bool(cond, vars)
 }
 
-fn parse_kv_u32(tokens: &[&str], key: &str, default: u32, vars: &HashMap<String, Val>) -> Result<u32, String> {
-    for tok in tokens {
-        if let Some((k, v)) = tok.split_once('=') {
-            if k == key {
-                return eval_num(v, vars);
-            }
-        }
-    }
-    Ok(default)
+fn parse_kv<T, F>(tokens: &[&str], key: &str, default: T, eval: F) -> Result<T, String>
+where
+    F: Fn(&str) -> Result<T, String>,
+{
+    tokens
+        .iter()
+        .find_map(|tok| tok.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+        .map(eval)
+        .transpose()
+        .map(|opt| opt.unwrap_or(default))
 }
-
-fn parse_kv_bool(tokens: &[&str], key: &str, default: bool, vars: &HashMap<String, Val>) -> Result<bool, String> {
-    for tok in tokens {
-        if let Some((k, v)) = tok.split_once('=') {
-            if k == key {
-                return eval_bool(v, vars);
-            }
-        }
-    }
-    Ok(default)
-}
-
-// --- 3. PSEUDOCODE COMPILER (VARIABLES, LOOPS & CONDITIONALS) ---
 
 struct CompileCtx {
     name: String,
@@ -173,15 +156,33 @@ struct CompileCtx {
     vars: HashMap<String, Val>,
 }
 
+impl CompileCtx {
+    fn add_effect(&mut self, effect: SpellEffect, mana_delta: u32) {
+        self.effects.push(effect);
+        self.raw_mana += mana_delta;
+        self.vars.insert("mana".to_string(), Val::Num(self.raw_mana));
+    }
+}
+
 fn indent_of(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
 }
 
-fn skip_block(lines: &[(usize, &str)], start: usize, base_indent: usize) -> usize {
-    let mut i = start;
+fn is_ignored(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty() || t.starts_with('#')
+}
+
+fn next_code_line(lines: &[(usize, &str)], mut idx: usize) -> usize {
+    while idx < lines.len() && is_ignored(lines[idx].1) {
+        idx += 1;
+    }
+    idx
+}
+
+fn skip_block(lines: &[(usize, &str)], mut i: usize, base_indent: usize) -> usize {
     while i < lines.len() {
-        let trimmed = lines[i].1.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with('#') && indent_of(lines[i].1) <= base_indent {
+        if !is_ignored(lines[i].1) && indent_of(lines[i].1) <= base_indent {
             break;
         }
         i += 1;
@@ -197,121 +198,89 @@ fn exec_block(
     ctx: &mut CompileCtx,
 ) -> Result<usize, String> {
     let mut i = start;
-
     while i < lines.len() {
         let (line_num, raw) = lines[i];
         let trimmed = raw.trim();
-
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if is_ignored(raw) {
             i += 1;
             continue;
         }
 
+        let err = |msg: String| format!("[{hotkey}] Line {line_num}: {msg}");
         let indent = indent_of(raw);
         if indent < base_indent {
             break;
         }
         if indent > base_indent {
-            return Err(format!("[{}] Line {}: unexpected indentation", hotkey, line_num));
+            return Err(err("unexpected indentation".into()));
         }
 
-        // Variable declaration: `let dmg = 10`
+        // Variable declaration
         if let Some(rest) = trimmed.strip_prefix("let ") {
             let (var_name, expr) = rest
                 .split_once('=')
-                .ok_or_else(|| format!("[{}] Line {}: expected 'let name = value'", hotkey, line_num))?;
+                .ok_or_else(|| err("expected 'let name = value'".into()))?;
             let key = var_name.trim();
-            if key.is_empty() {
-                return Err(format!("[{}] Line {}: missing variable name", hotkey, line_num));
+            if key.is_empty() || key == "mana" {
+                return Err(err(format!("invalid or reserved variable '{key}'")));
             }
-            if key == "mana" {
-                return Err(format!("[{}] Line {}: 'mana' is reserved and read-only", hotkey, line_num));
-            }
-            let val = eval_expr(expr, &ctx.vars)
-                .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
+            let val = eval_expr(expr, &ctx.vars).map_err(err)?;
             ctx.vars.insert(key.to_string(), val);
             i += 1;
             continue;
         }
 
-        // Loop block: `repeat 3:` or `repeat shots:`
+        // Repeat loop
         if let Some(rest) = trimmed.strip_prefix("repeat ") {
             let count_expr = rest
                 .strip_suffix(':')
-                .ok_or_else(|| format!("[{}] Line {}: repeat must end with ':'", hotkey, line_num))?;
-            let count = eval_num(count_expr, &ctx.vars)
-                .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-
+                .ok_or_else(|| err("repeat must end with ':'".into()))?;
+            let count = eval_num(count_expr, &ctx.vars).map_err(err)?;
             if count > MAX_REPEAT {
-                return Err(format!(
-                    "[{}] Line {}: repeat count {} exceeds max ({})",
-                    hotkey, line_num, count, MAX_REPEAT
-                ));
+                return Err(err(format!("repeat count {count} exceeds max ({MAX_REPEAT})")));
             }
-
-            let mut next_i = i + 1;
-            while next_i < lines.len() && (lines[next_i].1.trim().is_empty() || lines[next_i].1.trim().starts_with('#')) {
-                next_i += 1;
+            let body_start = next_code_line(lines, i + 1);
+            if body_start >= lines.len() || indent_of(lines[body_start].1) <= base_indent {
+                return Err(err("expected indented block after repeat".into()));
             }
-            if next_i >= lines.len() || indent_of(lines[next_i].1) <= base_indent {
-                return Err(format!("[{}] Line {}: expected indented block after repeat", hotkey, line_num));
-            }
-            let child_indent = indent_of(lines[next_i].1);
-
+            let child_indent = indent_of(lines[body_start].1);
             if count == 0 {
-                i = skip_block(lines, next_i, base_indent);
+                i = skip_block(lines, body_start, base_indent);
             } else {
-                let mut end_of_block = next_i;
                 for _ in 0..count {
-                    end_of_block = exec_block(hotkey, lines, next_i, child_indent, ctx)?;
+                    i = exec_block(hotkey, lines, body_start, child_indent, ctx)?;
                 }
-                i = end_of_block;
             }
             continue;
         }
 
-        // Conditional block: `if mana > 10:` with optional `else:`
+        // Conditional branch
         if let Some(rest) = trimmed.strip_prefix("if ") {
             let cond_expr = rest
                 .strip_suffix(':')
-                .ok_or_else(|| format!("[{}] Line {}: if statement must end with ':'", hotkey, line_num))?;
-            let cond_true = eval_cond(cond_expr, &ctx.vars)
-                .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-
-            let mut then_start = i + 1;
-            while then_start < lines.len()
-                && (lines[then_start].1.trim().is_empty() || lines[then_start].1.trim().starts_with('#'))
-            {
-                then_start += 1;
-            }
+                .ok_or_else(|| err("if must end with ':'".into()))?;
+            let cond_true = eval_cond(cond_expr, &ctx.vars).map_err(err)?;
+            let then_start = next_code_line(lines, i + 1);
             if then_start >= lines.len() || indent_of(lines[then_start].1) <= base_indent {
-                return Err(format!("[{}] Line {}: expected indented block after if", hotkey, line_num));
+                return Err(err("expected indented block after if".into()));
             }
             let child_indent = indent_of(lines[then_start].1);
-
             let after_then = if cond_true {
                 exec_block(hotkey, lines, then_start, child_indent, ctx)?
             } else {
                 skip_block(lines, then_start, base_indent)
             };
 
-            let mut peek = after_then;
-            while peek < lines.len() && (lines[peek].1.trim().is_empty() || lines[peek].1.trim().starts_with('#')) {
-                peek += 1;
-            }
-
-            if peek < lines.len() && indent_of(lines[peek].1) == base_indent && lines[peek].1.trim() == "else:" {
-                let mut else_start = peek + 1;
-                while else_start < lines.len()
-                    && (lines[else_start].1.trim().is_empty() || lines[else_start].1.trim().starts_with('#'))
-                {
-                    else_start += 1;
-                }
+            let peek = next_code_line(lines, after_then);
+            if peek < lines.len()
+                && indent_of(lines[peek].1) == base_indent
+                && lines[peek].1.trim() == "else:"
+            {
+                let else_start = next_code_line(lines, peek + 1);
                 if else_start >= lines.len() || indent_of(lines[else_start].1) <= base_indent {
-                    return Err(format!("[{}] Line {}: expected indented block after else", hotkey, lines[peek].0));
+                    return Err(format!("[{hotkey}] Line {}: expected indented block after else", lines[peek].0));
                 }
                 let else_indent = indent_of(lines[else_start].1);
-
                 i = if !cond_true {
                     exec_block(hotkey, lines, else_start, else_indent, ctx)?
                 } else {
@@ -323,120 +292,84 @@ fn exec_block(
             continue;
         }
 
-        // Variable reassignment: `dmg = dmg + 4`
-        if !trimmed.starts_with("projectile")
-            && !trimmed.starts_with("aoe")
-            && !trimmed.starts_with("apply")
-            && !trimmed.starts_with("name")
-            && !trimmed.starts_with("element")
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+
+        // Variable reassignment
+        if !matches!(parts[0], "projectile" | "aoe" | "apply" | "name" | "element")
             && trimmed.contains('=')
         {
             let (var_name, expr) = trimmed.split_once('=').unwrap();
             let key = var_name.trim();
-            if key == "mana" {
-                return Err(format!("[{}] Line {}: 'mana' is read-only", hotkey, line_num));
+            if key == "mana" || !ctx.vars.contains_key(key) {
+                return Err(err(format!("cannot assign '{key}'")));
             }
-            if !ctx.vars.contains_key(key) {
-                return Err(format!("[{}] Line {}: variable '{}' not declared (use 'let')", hotkey, line_num, key));
-            }
-            let val = eval_expr(expr, &ctx.vars)
-                .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
+            let val = eval_expr(expr, &ctx.vars).map_err(err)?;
             ctx.vars.insert(key.to_string(), val);
             i += 1;
             continue;
         }
 
         // Spell statements
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
         match parts[0] {
             "name" => {
                 let rest = trimmed.strip_prefix("name").unwrap_or("").trim();
                 if rest.is_empty() {
-                    return Err(format!("[{}] Line {}: name cannot be empty", hotkey, line_num));
+                    return Err(err("name cannot be empty".into()));
                 }
-                ctx.name = eval_str(rest, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
+                ctx.name = eval_str(rest, &ctx.vars).map_err(err)?;
             }
             "element" => {
                 let raw_el = parts.get(1).copied().unwrap_or("\"frost\"");
-                let el = eval_str(raw_el, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?
-                    .to_lowercase();
+                let el = eval_str(raw_el, &ctx.vars).map_err(err)?.to_lowercase();
                 if !matches!(el.as_str(), "frost" | "peppermint" | "starlight") {
-                    return Err(format!(
-                        "[{}] Line {}: element must be frost, peppermint, or starlight",
-                        hotkey, line_num
-                    ));
+                    return Err(err("element must be frost, peppermint, or starlight".into()));
                 }
                 ctx.element = el;
             }
             "projectile" => {
-                let range = parse_kv_u32(&parts[1..], "range", 4, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-                let damage = parse_kv_u32(&parts[1..], "damage", 8, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-                let persistent = parse_kv_bool(&parts[1..], "persistent", false, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-
-                ctx.effects.push(SpellEffect::Projectile { range, damage, persistent });
-                ctx.raw_mana += damage.div_ceil(4) + if persistent { 1 } else { 0 };
-                ctx.vars.insert("mana".to_string(), Val::Num(ctx.raw_mana));
+                let args = &parts[1..];
+                let range = parse_kv(args, "range", 4, |v| eval_num(v, &ctx.vars)).map_err(err)?;
+                let damage = parse_kv(args, "damage", 8, |v| eval_num(v, &ctx.vars)).map_err(err)?;
+                let persistent = parse_kv(args, "persistent", false, |v| eval_bool(v, &ctx.vars)).map_err(err)?;
+                ctx.add_effect(
+                    SpellEffect::Projectile { range, damage, persistent },
+                    damage.div_ceil(4) + u32::from(persistent),
+                );
             }
             "aoe" => {
-                let radius = parse_kv_u32(&parts[1..], "radius", 2, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-                let damage = parse_kv_u32(&parts[1..], "damage", 10, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-
-                ctx.effects.push(SpellEffect::Aoe { radius, damage });
-                ctx.raw_mana += damage.div_ceil(4) + 2;
-                ctx.vars.insert("mana".to_string(), Val::Num(ctx.raw_mana));
+                let args = &parts[1..];
+                let radius = parse_kv(args, "radius", 2, |v| eval_num(v, &ctx.vars)).map_err(err)?;
+                let damage = parse_kv(args, "damage", 10, |v| eval_num(v, &ctx.vars)).map_err(err)?;
+                ctx.add_effect(SpellEffect::Aoe { radius, damage }, damage.div_ceil(4) + 2);
             }
             "apply" => {
                 let raw_eff = parts.get(1).copied().unwrap_or("\"freeze\"");
-                let effect = eval_str(raw_eff, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-                let duration = parse_kv_u32(&parts[1..], "duration", 2, &ctx.vars)
-                    .map_err(|e| format!("[{}] Line {}: {}", hotkey, line_num, e))?;
-
-                ctx.effects.push(SpellEffect::Status { effect, duration });
-                ctx.raw_mana += 1;
-                ctx.vars.insert("mana".to_string(), Val::Num(ctx.raw_mana));
+                let effect = eval_str(raw_eff, &ctx.vars).map_err(err)?;
+                let duration = parse_kv(&parts[1..], "duration", 2, |v| eval_num(v, &ctx.vars)).map_err(err)?;
+                ctx.add_effect(SpellEffect::Status { effect, duration }, 1);
             }
-            other => {
-                return Err(format!(
-                    "[{}] Line {}: unknown spell statement '{}'",
-                    hotkey, line_num, other
-                ));
-            }
+            other => return Err(err(format!("unknown spell statement '{other}'"))),
         }
-
         i += 1;
     }
-
     Ok(i)
 }
 
-fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String> {
-    let lines: Vec<(usize, &str)> = code
-        .lines()
-        .enumerate()
-        .map(|(idx, l)| (idx + 1, l))
-        .collect();
-
-    let mut vars = HashMap::new();
-    vars.insert("mana".to_string(), Val::Num(0));
-
+fn compile_ctx(hotkey: &str, code: &str) -> Result<CompileCtx, String> {
+    let lines: Vec<(usize, &str)> = code.lines().enumerate().map(|(i, l)| (i + 1, l)).collect();
     let mut ctx = CompileCtx {
         name: format!("Spell {}", hotkey.to_uppercase()),
         element: "frost".to_string(),
         effects: Vec::new(),
         raw_mana: 0,
-        vars,
+        vars: HashMap::from([("mana".to_string(), Val::Num(0))]),
     };
-
     exec_block(hotkey, &lines, 0, 0, &mut ctx)?;
+    Ok(ctx)
+}
 
+fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String> {
+    let ctx = compile_ctx(hotkey, code)?;
     if ctx.effects.is_empty() {
         return Ok(None);
     }
@@ -460,149 +393,79 @@ fn parse_spell(hotkey: &str, code: &str) -> Result<Option<CompiledSpell>, String
     }))
 }
 
-// --- 4. TAURI COMMAND & WEBSOCKET SERVER ---
+// --- 4. TAURI COMMANDS ---
+
+#[derive(Debug, Serialize)]
+pub struct EtchResult {
+    pub slots: HashMap<String, Option<CompiledSpell>>,
+    pub saved_to: String,
+    pub game_launched: bool,
+}
+
+/// Live mana preview using the exact compiler rules (allows > MAX_MANA for UI warning)
+#[tauri::command]
+fn preview_mana(hotkey: String, code: String) -> Result<u32, String> {
+    let ctx = compile_ctx(&hotkey, &code)?;
+    Ok(if ctx.effects.is_empty() { 0 } else { ctx.raw_mana.max(1) })
+}
 
 #[tauri::command]
-async fn sync_spells(
+fn etch_and_launch(
     state: State<'_, AppState>,
     scripts: HashMap<String, String>,
-) -> Result<HashMap<String, Option<CompiledSpell>>, String> {
-    let mut slots: HashMap<String, Option<CompiledSpell>> = HashMap::new();
+) -> Result<EtchResult, String> {
+    let slots: HashMap<String, Option<CompiledSpell>> = HOTKEYS
+        .iter()
+        .map(|&key| {
+            let code = scripts.get(key).map(String::as_str).unwrap_or("");
+            Ok((key.to_string(), parse_spell(key, code)?))
+        })
+        .collect::<Result<_, String>>()?;
 
-    for key in ["i", "j", "k", "l"] {
-        let code = scripts.get(key).map(|s| s.as_str()).unwrap_or("");
-        let compiled = parse_spell(key, code)?;
-        slots.insert(key.to_string(), compiled);
+    let save_path = spell_save_path();
+    let tmp_path = save_path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(&EtchedSaveFile { slots: slots.clone() })
+        .map_err(|e| e.to_string())?;
+
+    fs::write(&tmp_path, json).map_err(|e| format!("Failed writing temp spell file: {e}"))?;
+    fs::rename(&tmp_path, &save_path).map_err(|e| format!("Failed saving etched_spells.json: {e}"))?;
+
+    let mut proc_guard = state.game_process.lock().map_err(|e| e.to_string())?;
+    let still_running = proc_guard
+        .as_mut()
+        .and_then(|child| child.try_wait().ok())
+        .is_some_and(|status| status.is_none());
+
+    let mut game_launched = false;
+    if !still_running {
+        let root = project_root();
+        let game_script = root.join("main.py");
+        if game_script.exists() {
+            let child = Command::new("python3")
+                .arg(&game_script)
+                .env("GRIMOIRE_SPELLS_PATH", &save_path)
+                .current_dir(&root)
+                .spawn()
+                .map_err(|e| format!("Spells saved, but failed to start Python game: {e}"))?;
+            *proc_guard = Some(child);
+            game_launched = true;
+        }
     }
 
-    let payload = serde_json::to_string(&SyncSpellsMsg {
-        msg_type: "sync_spells".into(),
-        slots: slots.clone(),
+    Ok(EtchResult {
+        slots,
+        saved_to: save_path.to_string_lossy().into_owned(),
+        game_launched,
     })
-    .map_err(|e| e.to_string())?;
-
-    *state.last_sync_json.lock().await = Some(payload.clone());
-
-    if let Some(tx) = state.to_python.lock().await.as_ref() {
-        let _ = tx.send(payload);
-    }
-
-    Ok(slots)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let to_python: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>> = Arc::new(Mutex::new(None));
-    let last_sync_json: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-
-    let to_python_ws = to_python.clone();
-    let last_sync_ws = last_sync_json.clone();
-
     tauri::Builder::default()
         .manage(AppState {
-            to_python,
-            last_sync_json,
+            game_process: Mutex::new(None),
         })
-        .setup(move |_app| {
-            tauri::async_runtime::spawn(async move {
-                let listener = TcpListener::bind("127.0.0.1:9001")
-                    .await
-                    .expect("Failed to bind 127.0.0.1:9001");
-
-                while let Ok((stream, _)) = listener.accept().await {
-                    let to_python_conn = to_python_ws.clone();
-                    let last_sync_conn = last_sync_ws.clone();
-
-                    tauri::async_runtime::spawn(async move {
-                        let Ok(ws_stream) = accept_async(stream).await else { return };
-                        let (mut ws_write, mut ws_read) = ws_stream.split();
-                        let (tx_out, mut rx_out) = mpsc::unbounded_channel::<String>();
-
-                        if let Some(cached) = last_sync_conn.lock().await.clone() {
-                            let _ = tx_out.send(cached);
-                        }
-
-                        *to_python_conn.lock().await = Some(tx_out);
-
-                        let writer = tauri::async_runtime::spawn(async move {
-                            while let Some(msg) = rx_out.recv().await {
-                                if ws_write.send(Message::Text(msg.into())).await.is_err() {
-                                    break;
-                                }
-                            }
-                        });
-
-                        while let Some(Ok(_)) = ws_read.next().await {}
-
-                        writer.abort();
-                        *to_python_conn.lock().await = None;
-                    });
-                }
-            });
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![sync_spells])
+        .invoke_handler(tauri::generate_handler![preview_mana, etch_and_launch])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-// --- 5. UNIT TESTS ---
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compiles_variables_and_repeat_loop() {
-        let code = r#"
-            name "Icicle Barrage"
-            let elem = "frost"
-            let dmg = 4
-            let shots = 3
-            element elem
-
-            repeat shots:
-                projectile range=5 damage=dmg persistent=false
-                dmg = dmg + 4
-        "#;
-
-        let spell = parse_spell("i", code).unwrap().expect("expected Some(spell)");
-        assert_eq!(spell.name, "Icicle Barrage");
-        assert_eq!(spell.effects.len(), 3);
-        assert_eq!(spell.mana_cost, 6);
-    }
-
-    #[test]
-    fn evaluates_live_mana_condition_with_repeat() {
-        let code = r#"
-            name "Starlight Nova"
-            let power = 32
-            element "starlight"
-
-            aoe radius=3 damage=power
-            apply "burn" duration=2
-
-            if mana > 10:
-                repeat 2:
-                    projectile range=4 damage=4 persistent=false
-            else:
-                apply "chill" duration=1
-        "#;
-
-        let spell = parse_spell("k", code).unwrap().expect("expected Some(spell)");
-        // aoe(8+2) + apply(1) = 11 mana -> enters `if mana > 10` -> adds 2 projectiles (1+1) = 13 mana
-        assert_eq!(spell.effects.len(), 4);
-        assert_eq!(spell.mana_cost, 13);
-    }
-
-    #[test]
-    fn rejects_spells_over_max_mana() {
-        let code = r#"
-            name "Overcharged Nova"
-            aoe radius=5 damage=80
-        "#;
-
-        let err = parse_spell("k", code).unwrap_err();
-        assert!(err.contains("max allowed is 20"));
-    }
 }

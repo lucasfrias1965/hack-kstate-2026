@@ -1,14 +1,17 @@
-// main.js
 import { basicSetup, EditorView } from "codemirror";
 import { python } from "@codemirror/lang-python";
 import { invoke } from "@tauri-apps/api/core";
 
 const MAX_MANA = 20;
-const STORAGE_KEY = "grimoire_scripts";
-const TITLE_KEY = "grimoire_title";
+const HOTKEYS = ["i", "j", "k", "l"];
+const KEYS = {
+  scripts: "grimoire_scripts",
+  title: "grimoire_title",
+  theme: "grimoire_theme",
+  sound: "grimoire_sound",
+};
 
-// 1. Starter pseudocode spell scripts showcasing all DSL features
-const defaultScripts = {
+const DEFAULT_SCRIPTS = {
   i: `# Hotkey [I] - Persistent Frost & Status
 name "Evergreen Spear"
 let elem = "frost"
@@ -52,225 +55,346 @@ repeat shots:
 `,
 };
 
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  statusBar: $("statusBar"),
+  manaMeter: $("manaMeter"),
+  manaLiquid: $("manaLiquid"),
+  manaLabel: $("manaLabel"),
+  syncBtn: $("syncBtn"),
+  themeBtn: $("themeBtn"),
+  soundBtn: $("soundBtn"),
+  resetBtn: $("resetBtn"),
+  exportBtn: $("exportBtn"),
+  importBtn: $("importBtn"),
+  importFileInput: $("importFileInput"),
+  grimoireTitle: $("grimoireTitle"),
+  editTitleBtn: $("editTitleBtn"),
+  settingsModal: $("settingsModal"),
+  editorPane: document.querySelector(".editor-pane"),
+  tabs: document.querySelectorAll(".tab"),
+};
+
+// --- PROCEDURAL CANDLE & PARCHMENT AUDIO ENGINE ---
+class CandleAudio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.enabled = localStorage.getItem(KEYS.sound) === "on";
+    this._lastQuill = 0;
+  }
+
+  init() {
+    if (this.ctx) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AudioCtx();
+
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.0;
+    this.master.connect(this.ctx.destination);
+
+    // Continuous low warm-air hum
+    const bufferSize = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = ((last + 0.04 * white) / 1.04) * 1.8;
+      last = data[i] / 1.8;
+    }
+
+    const air = this.ctx.createBufferSource();
+    air.buffer = buffer;
+    air.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 260;
+    filter.Q.value = 1.2;
+
+    const airGain = this.ctx.createGain();
+    airGain.gain.value = 0.035;
+
+    air.connect(filter).connect(airGain).connect(this.master);
+    air.start();
+
+    this.scheduleEvents();
+  }
+
+  triggerCrackle() {
+    if (!this.ctx || !this.enabled || document.body.dataset.theme !== "booklet") return;
+    const now = this.ctx.currentTime;
+    const len = Math.floor(this.ctx.sampleRate * (0.015 + Math.random() * 0.025));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 1400 + Math.random() * 1800;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.06 + Math.random() * 0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+    src.connect(hp).connect(g).connect(this.master);
+    src.start(now);
+  }
+
+  triggerFlutter() {
+    if (!this.ctx || !this.enabled || document.body.dataset.theme !== "booklet") return;
+    const now = this.ctx.currentTime;
+    const dur = 0.65 + Math.random() * 0.5;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(180, now);
+    bp.frequency.linearRampToValueAtTime(420, now + dur * 0.4);
+    bp.frequency.linearRampToValueAtTime(160, now + dur);
+    bp.Q.value = 2.0;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(now);
+  }
+
+  triggerPageTurn() {
+    if (!this.enabled || document.body.dataset.theme !== "booklet") return;
+    this.init();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const now = this.ctx.currentTime;
+    const dur = 0.24;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+
+    for (let i = 0; i < len; i++) {
+      const flutter = 0.65 + 0.35 * Math.sin((i / len) * Math.PI * 14);
+      ch[i] = (Math.random() * 2 - 1) * flutter;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1100, now);
+    bp.frequency.exponentialRampToValueAtTime(2400, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(1400, now + dur);
+    bp.Q.value = 1.6;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.025, now + 0.11);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(now);
+  }
+
+  triggerQuill() {
+    if (!this.enabled || document.body.dataset.theme !== "booklet") return;
+    this.init();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const now = this.ctx.currentTime;
+    if (now - this._lastQuill < 0.055) return;
+    this._lastQuill = now;
+
+    const dur = 0.032 + Math.random() * 0.022;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      const grain = 0.55 + 0.45 * Math.sin(i * 0.35);
+      ch[i] = (Math.random() * 2 - 1) * env * grain;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    const startFreq = 2600 + Math.random() * 900;
+    bp.frequency.setValueAtTime(startFreq, now);
+    bp.frequency.exponentialRampToValueAtTime(startFreq * 1.35, now + dur);
+    bp.Q.value = 3.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.055 + Math.random() * 0.025, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(now);
+  }
+
+  triggerEtch() {
+    if (!this.enabled || document.body.dataset.theme !== "booklet") return;
+    this.init();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const base = this.ctx.currentTime;
+    [0, 0.095, 0.19].forEach((offset, idx) => {
+      const t = base + offset;
+      const pitchScale = 1 + idx * 0.14;
+
+      const strikeDur = 0.07;
+      const len = Math.floor(this.ctx.sampleRate * strikeDur);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+      }
+
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1900 * pitchScale, t);
+      bp.frequency.exponentialRampToValueAtTime(750, t + strikeDur);
+      bp.Q.value = 2.4;
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.16, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + strikeDur);
+
+      noise.connect(bp).connect(nGain).connect(this.master);
+      noise.start(t);
+
+      const osc = this.ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(155 * pitchScale, t);
+      osc.frequency.exponentialRampToValueAtTime(52, t + 0.09);
+
+      const oGain = this.ctx.createGain();
+      oGain.gain.setValueAtTime(0.14, t);
+      oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+
+      osc.connect(oGain).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.095);
+    });
+  }
+
+  scheduleEvents() {
+    const loop = () => {
+      if (this.enabled && document.body.dataset.theme === "booklet") {
+        if (Math.random() < 0.72) {
+          this.triggerCrackle();
+          if (Math.random() < 0.35) {
+            setTimeout(() => this.triggerCrackle(), 60 + Math.random() * 110);
+          }
+        } else {
+          this.triggerFlutter();
+        }
+      }
+      setTimeout(loop, 900 + Math.random() * 2600);
+    };
+    loop();
+  }
+
+  syncState() {
+    const active = this.enabled && document.body.dataset.theme === "booklet";
+    if (active) {
+      this.init();
+      if (this.ctx.state === "suspended") this.ctx.resume();
+    }
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(active ? 1.0 : 0.0, this.ctx.currentTime, 0.25);
+    }
+    if (els.soundBtn) {
+      els.soundBtn.textContent = this.enabled ? "Sound: On" : "Sound: Off";
+    }
+  }
+
+  toggle() {
+    this.enabled = !this.enabled;
+    localStorage.setItem(KEYS.sound, this.enabled ? "on" : "off");
+    this.syncState();
+  }
+}
+
+const candleAudio = new CandleAudio();
+document.addEventListener("pointerdown", () => candleAudio.syncState(), { once: true });
+els.soundBtn?.addEventListener("click", () => candleAudio.toggle());
+
+// --- SPELL STATE & HELPERS ---
 function loadScripts() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return saved ? { ...defaultScripts, ...saved } : { ...defaultScripts };
+    const saved = JSON.parse(localStorage.getItem(KEYS.scripts));
+    return saved ? { ...DEFAULT_SCRIPTS, ...saved } : { ...DEFAULT_SCRIPTS };
   } catch {
-    return { ...defaultScripts };
+    return { ...DEFAULT_SCRIPTS };
   }
 }
 
 const scripts = loadScripts();
 let activeKey = "i";
 let compiledSlots = {};
-let syncTimeout;
+let lastValidMana = 0;
 
-// Evaluate literals, variables, and +/- arithmetic
-function evalExpr(expr, vars) {
-  const e = expr.trim();
-  if ((e.startsWith('"') && e.endsWith('"')) || (e.startsWith("'") && e.endsWith("'"))) {
-    return e.slice(1, -1);
-  }
-  if (e.toLowerCase() === "true") return true;
-  if (e.toLowerCase() === "false") return false;
-  if (e.includes("+")) {
-    const [a, b] = e.split("+");
-    return Number(evalExpr(a, vars)) + Number(evalExpr(b, vars));
-  }
-  if (e.includes("-")) {
-    const [a, b] = e.split("-");
-    return Math.max(0, Number(evalExpr(a, vars)) - Number(evalExpr(b, vars)));
-  }
-  if (!Number.isNaN(Number(e))) return Number(e);
-  return vars[e] ?? 0;
+function setStatus(message, isError = false) {
+  els.statusBar.classList.toggle("error", isError);
+  els.statusBar.textContent = message;
 }
 
-// Evaluate comparisons: ==, !=, >=, <=, >, <
-function evalCond(cond, vars) {
-  for (const op of ["==", "!=", ">=", "<=", ">", "<"]) {
-    if (cond.includes(op)) {
-      const [lhs, rhs] = cond.split(op);
-      const a = evalExpr(lhs, vars);
-      const b = evalExpr(rhs, vars);
-      if (op === "==") return a === b;
-      if (op === "!=") return a !== b;
-      if (op === ">=") return Number(a) >= Number(b);
-      if (op === "<=") return Number(a) <= Number(b);
-      if (op === ">") return Number(a) > Number(b);
-      if (op === "<") return Number(a) < Number(b);
-    }
-  }
-  return Boolean(evalExpr(cond, vars));
+function setEditorDoc(text) {
+  editorView.dispatch({
+    changes: { from: 0, to: editorView.state.doc.length, insert: text },
+  });
 }
 
-function skipBlock(lines, start, baseIndent) {
-  let i = start;
-  while (i < lines.length) {
-    const trimmed = lines[i].trim();
-    if (trimmed && !trimmed.startsWith("#") && lines[i].search(/\S/) <= baseIndent) break;
-    i++;
-  }
-  return i;
-}
-
-// Unroll repeat/if/else blocks and variables to match Rust's parse_spell mana cost
-function estimateManaCost(scriptText) {
-  const lines = scriptText.split("\n");
-  const vars = { mana: 0 };
-  let rawMana = 0;
-  let hasEffects = false;
-
-  function runBlock(start, baseIndent) {
-    let i = start;
-    while (i < lines.length) {
-      const raw = lines[i];
-      const trimmed = raw.trim();
-      if (!trimmed || trimmed.startsWith("#")) {
-        i++;
-        continue;
-      }
-
-      const indent = raw.search(/\S/);
-      if (indent < baseIndent) break;
-
-      // Variable declaration: let x = ...
-      if (trimmed.startsWith("let ")) {
-        const [k, v] = trimmed.slice(4).split("=");
-        if (k && v !== undefined && k.trim() !== "mana") {
-          vars[k.trim()] = evalExpr(v, vars);
-        }
-        i++;
-        continue;
-      }
-
-      // Loop block: repeat N:
-      if (trimmed.startsWith("repeat ") && trimmed.endsWith(":")) {
-        const count = Math.min(10, Number(evalExpr(trimmed.slice(7, -1), vars)) || 0);
-        let nextI = i + 1;
-        while (nextI < lines.length && (!lines[nextI].trim() || lines[nextI].trim().startsWith("#"))) {
-          nextI++;
-        }
-        const childIndent = nextI < lines.length ? lines[nextI].search(/\S/) : baseIndent + 4;
-        if (count === 0) {
-          i = skipBlock(lines, nextI, baseIndent);
-        } else {
-          let endBlock = nextI;
-          for (let c = 0; c < count; c++) {
-            endBlock = runBlock(nextI, childIndent);
-          }
-          i = endBlock;
-        }
-        continue;
-      }
-
-      // Conditional block: if ...: / else:
-      if (trimmed.startsWith("if ") && trimmed.endsWith(":")) {
-        const condTrue = evalCond(trimmed.slice(3, -1), vars);
-        let thenStart = i + 1;
-        while (thenStart < lines.length && (!lines[thenStart].trim() || lines[thenStart].trim().startsWith("#"))) {
-          thenStart++;
-        }
-        const childIndent = thenStart < lines.length ? lines[thenStart].search(/\S/) : baseIndent + 4;
-        const afterThen = condTrue ? runBlock(thenStart, childIndent) : skipBlock(lines, thenStart, baseIndent);
-
-        let peek = afterThen;
-        while (peek < lines.length && (!lines[peek].trim() || lines[peek].trim().startsWith("#"))) peek++;
-
-        if (peek < lines.length && lines[peek].search(/\S/) === baseIndent && lines[peek].trim() === "else:") {
-          let elseStart = peek + 1;
-          while (elseStart < lines.length && (!lines[elseStart].trim() || lines[elseStart].trim().startsWith("#"))) {
-            elseStart++;
-          }
-          const elseIndent = elseStart < lines.length ? lines[elseStart].search(/\S/) : baseIndent + 4;
-          i = !condTrue ? runBlock(elseStart, elseIndent) : skipBlock(lines, elseStart, baseIndent);
-        } else {
-          i = afterThen;
-        }
-        continue;
-      }
-
-      const [cmd, ...rest] = trimmed.split(/\s+/);
-      const args = rest.join(" ");
-
-      // Variable reassignment: x = x + 4
-      if (!["projectile", "aoe", "apply", "name", "element"].includes(cmd) && trimmed.includes("=")) {
-        const [k, v] = trimmed.split("=");
-        if (v !== undefined && k.trim() !== "mana") {
-          vars[k.trim()] = evalExpr(v, vars);
-        }
-        i++;
-        continue;
-      }
-
-      if (cmd === "projectile") {
-        hasEffects = true;
-        const dmgTok = args.match(/\bdamage=([^\s]+)/);
-        const persTok = args.match(/\bpersistent=([^\s]+)/);
-        const damage = dmgTok ? Number(evalExpr(dmgTok[1], vars)) : 8;
-        const persistent = persTok ? Boolean(evalExpr(persTok[1], vars)) : false;
-        rawMana += Math.ceil(damage / 4) + (persistent ? 1 : 0);
-        vars.mana = rawMana;
-      } else if (cmd === "aoe") {
-        hasEffects = true;
-        const dmgTok = args.match(/\bdamage=([^\s]+)/);
-        const damage = dmgTok ? Number(evalExpr(dmgTok[1], vars)) : 10;
-        rawMana += Math.ceil(damage / 4) + 2;
-        vars.mana = rawMana;
-      } else if (cmd === "apply") {
-        hasEffects = true;
-        rawMana += 1;
-        vars.mana = rawMana;
-      }
-      i++;
-    }
-    return i;
-  }
-
-  runBlock(0, 0);
-  return hasEffects ? Math.max(1, rawMana) : 0;
-}
-
-// Cache DOM elements
-const statusBar = document.getElementById("statusBar");
-const manaMeter = document.getElementById("manaMeter");
-const manaLiquid = document.getElementById("manaLiquid");
-const manaLabel = document.getElementById("manaLabel");
-const syncBtn = document.getElementById("syncBtn");
-const themeBtn = document.getElementById("themeBtn");
-const resetBtn = document.getElementById("resetBtn");
-const exportBtn = document.getElementById("exportBtn");
-const importBtn = document.getElementById("importBtn");
-const importFileInput = document.getElementById("importFileInput");
-const grimoireTitle = document.getElementById("grimoireTitle");
-const editTitleBtn = document.getElementById("editTitleBtn");
-const editorPane = document.querySelector(".editor-pane");
-const tabs = document.querySelectorAll(".tab");
-const tabContainer = tabs[0]?.parentElement;
-
-function updateManaBar() {
-  const backendCost = compiledSlots[activeKey]?.mana_cost;
-  const cost = backendCost ?? estimateManaCost(scripts[activeKey]);
-  const pct = Math.min(100, (cost / MAX_MANA) * 100);
-
-  manaLiquid.style.width = `${pct}%`;
-  manaLabel.textContent = `Mana: ${cost} / ${MAX_MANA}`;
-  manaMeter.classList.toggle("over-limit", cost > MAX_MANA);
-}
-
-const saveCurrent = () => {
+function saveCurrent() {
   scripts[activeKey] = editorView.state.doc.toString();
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(scripts));
-};
-
-function scheduleSync() {
-  clearTimeout(syncTimeout);
-  statusBar.classList.remove("error");
-  statusBar.textContent = "Inscribing changes...";
-  syncTimeout = setTimeout(syncSpells, 500);
+  localStorage.setItem(KEYS.scripts, JSON.stringify(scripts));
 }
 
-// 2. Mount CodeMirror 6 inside #editor
+async function updateManaBar() {
+  let cost = compiledSlots[activeKey]?.mana_cost;
+  if (cost === undefined) {
+    try {
+      cost = await invoke("preview_mana", {
+        hotkey: activeKey,
+        code: scripts[activeKey],
+      });
+      lastValidMana = cost;
+    } catch {
+      cost = lastValidMana;
+    }
+  }
+
+  const pct = Math.min(100, (cost / MAX_MANA) * 100);
+  els.manaLiquid.style.width = `${pct}%`;
+  els.manaLabel.textContent = `Mana: ${cost} / ${MAX_MANA}`;
+  els.manaMeter.classList.toggle("over-limit", cost > MAX_MANA);
+  return cost;
+}
+
+// 1. CodeMirror Editor
 const editorView = new EditorView({
   doc: scripts[activeKey],
   extensions: [
@@ -278,228 +402,196 @@ const editorView = new EditorView({
     python(),
     EditorView.updateListener.of((update) => {
       if (!update.docChanged) return;
-      const isUserAction = update.transactions.some(
-        (tr) =>
-          tr.isUserEvent("input") ||
-          tr.isUserEvent("delete") ||
-          tr.isUserEvent("undo") ||
-          tr.isUserEvent("redo")
+      const isUserAction = update.transactions.some((tr) =>
+        ["input", "delete", "undo", "redo"].some((ev) => tr.isUserEvent(ev))
       );
       if (isUserAction) {
+        candleAudio.triggerQuill();
         saveCurrent();
         delete compiledSlots[activeKey];
         updateManaBar();
-        scheduleSync();
+        setStatus("Unetched changes — click Etch Spells to save & update.");
       }
     }),
   ],
-  parent: document.getElementById("editor"),
+  parent: $("editor"),
 });
 
-// 3. Switch between I, J, K, L pages
-tabContainer?.addEventListener("click", (e) => {
+// 2. Tab Switching
+$("tabs")?.addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
   if (!tab || tab.dataset.key === activeKey) return;
 
   saveCurrent();
   activeKey = tab.dataset.key;
-  tabs.forEach((t) => t.classList.toggle("active", t === tab));
+  els.tabs.forEach((t) => t.classList.toggle("active", t === tab));
 
-  if (editorPane) {
-    editorPane.dataset.page = activeKey;
-    editorPane.classList.remove("page-turning");
-    void editorPane.offsetWidth;
-    editorPane.classList.add("page-turning");
+  if (els.editorPane) {
+    els.editorPane.dataset.page = activeKey;
+    els.editorPane.classList.remove("page-turning");
+    void els.editorPane.offsetWidth;
+    els.editorPane.classList.add("page-turning");
   }
 
-  editorView.dispatch({
-    changes: {
-      from: 0,
-      to: editorView.state.doc.length,
-      insert: scripts[activeKey],
-    },
-  });
+  candleAudio.triggerPageTurn();
+  setEditorDoc(scripts[activeKey]);
   updateManaBar();
 });
 
-// 4. Etch & Sync all 4 spells -> Rust lib.rs -> Python 3D game
-async function syncSpells() {
-  clearTimeout(syncTimeout);
+// 3. Compile, Etch & Launch
+async function etchSpells() {
   saveCurrent();
-
-  const cost = estimateManaCost(scripts[activeKey]);
+  const cost = await updateManaBar();
   if (cost > MAX_MANA) {
-    statusBar.classList.add("error");
-    statusBar.textContent = `Mana Overflow: Spell requires ${cost} mana (Max ${MAX_MANA}). Reduce damage or modifiers.`;
+    setStatus(`Mana Overflow: Spell requires ${cost} mana (Max ${MAX_MANA}).`, true);
     return;
   }
 
-  statusBar.classList.remove("error");
-  statusBar.textContent = "Etching spells into Grimoire...";
-
+  candleAudio.triggerEtch();
+  setStatus("Etching spells into Grimoire...");
   try {
-    compiledSlots = await invoke("sync_spells", { scripts });
-    updateManaBar();
-    statusBar.textContent = "Etched to Python 3D game! Press I, J, K, or L in-game to cast.";
+    const res = await invoke("etch_and_launch", { scripts });
+    compiledSlots = res.slots;
+    await updateManaBar();
+    setStatus(
+      res.game_launched
+        ? `Etched to ${res.saved_to} & launched game!`
+        : `Etched to ${res.saved_to} (game updated).`
+    );
   } catch (err) {
-    statusBar.classList.add("error");
-    statusBar.textContent = `Inscription Error: ${err}`;
+    setStatus(`Inscription Error: ${err}`, true);
   }
 }
 
-syncBtn.addEventListener("click", syncSpells);
+els.syncBtn.addEventListener("click", etchSpells);
 
-// 5. Renameable Grimoire Title (only via pencil button; Enter saves, Escape cancels)
-const savedTitle = localStorage.getItem(TITLE_KEY);
-if (savedTitle) grimoireTitle.textContent = savedTitle;
-
-let previousTitle = grimoireTitle.textContent;
+// 4. Renameable Grimoire Title
+const savedTitle = localStorage.getItem(KEYS.title);
+if (savedTitle) els.grimoireTitle.textContent = savedTitle;
+let previousTitle = els.grimoireTitle.textContent;
 
 function finishTitleEdit() {
-  grimoireTitle.contentEditable = "false";
-  const cleanTitle = grimoireTitle.textContent.trim() || "Wizard's Grimoire";
-  grimoireTitle.textContent = cleanTitle;
-  localStorage.setItem(TITLE_KEY, cleanTitle);
+  els.grimoireTitle.contentEditable = "false";
+  const cleanTitle = els.grimoireTitle.textContent.trim() || "Wizard's Grimoire";
+  els.grimoireTitle.textContent = cleanTitle;
+  localStorage.setItem(KEYS.title, cleanTitle);
 }
 
-editTitleBtn?.addEventListener("click", () => {
-  previousTitle = grimoireTitle.textContent;
-  grimoireTitle.contentEditable = "true";
-  grimoireTitle.focus();
+els.editTitleBtn?.addEventListener("click", () => {
+  previousTitle = els.grimoireTitle.textContent;
+  els.grimoireTitle.contentEditable = "true";
+  els.grimoireTitle.focus();
 
   const range = document.createRange();
-  range.selectNodeContents(grimoireTitle);
+  range.selectNodeContents(els.grimoireTitle);
   const sel = window.getSelection();
   sel.removeAllRanges();
   sel.addRange(range);
 });
 
-grimoireTitle.addEventListener("blur", finishTitleEdit);
-
-grimoireTitle.addEventListener("keydown", (e) => {
+els.grimoireTitle.addEventListener("blur", finishTitleEdit);
+els.grimoireTitle.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
-    grimoireTitle.blur();
+    els.grimoireTitle.blur();
   } else if (e.key === "Escape") {
     e.preventDefault();
-    grimoireTitle.textContent = previousTitle;
-    grimoireTitle.blur();
+    els.grimoireTitle.textContent = previousTitle;
+    els.grimoireTitle.blur();
   }
 });
 
-// 6. Settings, Theme Persistence, and JSON Import/Export
+// 5. Theme, Export, Import & Reset
 function applyTheme(theme) {
   const isBooklet = theme === "booklet";
   document.body.dataset.theme = isBooklet ? "booklet" : "ide";
-  themeBtn.textContent = isBooklet ? "Switch to Soft IDE" : "Switch to Wizard's Grimoire";
-  localStorage.setItem("grimoire_theme", document.body.dataset.theme);
+  els.themeBtn.textContent = isBooklet ? "Switch to Soft IDE" : "Switch to Wizard's Grimoire";
+  localStorage.setItem(KEYS.theme, document.body.dataset.theme);
+  candleAudio.syncState();
 }
 
-applyTheme(localStorage.getItem("grimoire_theme") || "booklet");
+applyTheme(localStorage.getItem(KEYS.theme) || "booklet");
+els.themeBtn.addEventListener("click", () =>
+  applyTheme(document.body.dataset.theme === "booklet" ? "ide" : "booklet")
+);
 
-themeBtn.addEventListener("click", () => {
-  const nextTheme = document.body.dataset.theme === "booklet" ? "ide" : "booklet";
-  applyTheme(nextTheme);
-});
-
-exportBtn?.addEventListener("click", () => {
+els.exportBtn?.addEventListener("click", () => {
   saveCurrent();
-  const payload = {
-    title: grimoireTitle.textContent.trim() || "Wizard's Grimoire",
-    scripts,
-  };
-
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const title = els.grimoireTitle.textContent.trim() || "Wizard's Grimoire";
+  const blob = new Blob([JSON.stringify({ title, scripts }, null, 2)], {
+    type: "application/json",
+  });
   const url = URL.createObjectURL(blob);
-  const slug = payload.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "grimoire";
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "grimoire";
 
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${slug}-spells.json`;
-  a.click();
+  Object.assign(document.createElement("a"), {
+    href: url,
+    download: `${slug}-spells.json`,
+  }).click();
   URL.revokeObjectURL(url);
 });
 
-importBtn?.addEventListener("click", () => {
-  importFileInput.value = "";
-  importFileInput.click();
+els.importBtn?.addEventListener("click", () => {
+  els.importFileInput.value = "";
+  els.importFileInput.click();
 });
 
-importFileInput?.addEventListener("change", async (e) => {
+els.importFileInput?.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
 
   try {
     const data = JSON.parse(await file.text());
     const importedScripts = data.scripts ?? data;
-
     if (!importedScripts || typeof importedScripts !== "object") {
       throw new Error("Invalid spellbook JSON format.");
     }
 
-    for (const key of ["i", "j", "k", "l"]) {
+    for (const key of HOTKEYS) {
       if (typeof importedScripts[key] === "string") {
         scripts[key] = importedScripts[key];
       }
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(scripts));
+    localStorage.setItem(KEYS.scripts, JSON.stringify(scripts));
 
     if (typeof data.title === "string" && data.title.trim()) {
       const cleanTitle = data.title.trim();
-      grimoireTitle.textContent = cleanTitle;
-      localStorage.setItem(TITLE_KEY, cleanTitle);
+      els.grimoireTitle.textContent = cleanTitle;
+      localStorage.setItem(KEYS.title, cleanTitle);
     }
 
     compiledSlots = {};
-    editorView.dispatch({
-      changes: { from: 0, to: editorView.state.doc.length, insert: scripts[activeKey] },
-    });
-    updateManaBar();
-    await syncSpells();
-    settingsModal.classList.add("hidden");
+    setEditorDoc(scripts[activeKey]);
+    await updateManaBar();
+    setStatus("Spellbook imported — click Etch Spells to save & launch.");
   } catch (err) {
-    statusBar.classList.add("error");
-    statusBar.textContent = `Import Error: ${err.message}`;
-    settingsModal.classList.add("hidden");
+    setStatus(`Import Error: ${err.message}`, true);
+  } finally {
+    els.settingsModal.classList.add("hidden");
   }
 });
 
-resetBtn?.addEventListener("click", () => {
-  localStorage.removeItem(STORAGE_KEY);
-  Object.assign(scripts, defaultScripts);
+els.resetBtn?.addEventListener("click", async () => {
+  localStorage.removeItem(KEYS.scripts);
+  Object.assign(scripts, DEFAULT_SCRIPTS);
   compiledSlots = {};
-  editorView.dispatch({
-    changes: { from: 0, to: editorView.state.doc.length, insert: scripts[activeKey] },
-  });
-  updateManaBar();
-  syncSpells();
-  document.getElementById("settingsModal").classList.add("hidden");
+  setEditorDoc(scripts[activeKey]);
+  await updateManaBar();
+  setStatus("Starter spells restored — click Etch Spells to save & launch.");
+  els.settingsModal.classList.add("hidden");
 });
 
-// 7. Bottom-Right Info & Settings Modals
-const infoModal = document.getElementById("infoModal");
-const settingsModal = document.getElementById("settingsModal");
+// 6. Delegated Modal Open / Close
+document.addEventListener("click", (e) => {
+  const openTarget = e.target.closest("[data-open]")?.dataset.open;
+  if (openTarget) $(openTarget)?.classList.remove("hidden");
 
-document.getElementById("infoBtn").addEventListener("click", () => {
-  infoModal.classList.remove("hidden");
+  const closeTarget = e.target.closest("[data-close]")?.dataset.close;
+  if (closeTarget) $(closeTarget)?.classList.add("hidden");
+
+  if (e.target.classList.contains("modal-backdrop")) {
+    e.target.classList.add("hidden");
+  }
 });
 
-document.getElementById("settingsBtn").addEventListener("click", () => {
-  settingsModal.classList.remove("hidden");
-});
-
-document.querySelectorAll(".close-modal").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.getElementById(btn.dataset.close)?.classList.add("hidden");
-  });
-});
-
-[infoModal, settingsModal].forEach((modal) => {
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.add("hidden");
-  });
-});
-
-// Initial render & startup sync
 updateManaBar();
-syncSpells();

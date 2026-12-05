@@ -1,0 +1,88 @@
+{
+  "slots": {
+    "k": {
+      "name": "Starlight Nova",
+      "element": "starlight",
+      "mana_cost": 8,
+      "effects": [
+        {
+          "kind": "aoe",
+          "radius": 3,
+          "damage": 16
+        },
+        {
+          "kind": "status",
+          "effect": "burn",
+          "duration": 2
+        },
+        {
+          "kind": "status",
+          "effect": "chill",
+          "duration": 1
+        }
+      ]
+    },
+    "j": {
+      "name": "Candy Cane Barrage",
+      "element": "peppermint",
+      "mana_cost": 6,
+      "effects": [
+        {
+          "kind": "projectile",
+          "range": 5,
+          "damage": 4,
+          "persistent": false
+        },
+        {
+          "kind": "projectile",
+          "range": 5,
+          "damage": 8,
+          "persistent": false
+        },
+        {
+          "kind": "projectile",
+          "range": 5,
+          "damage": 12,
+          "persistent": false
+        }
+      ]
+    },
+    "i": {
+      "name": "Evergreen Spear",
+      "element": "frost",
+      "mana_cost": 5,
+      "effects": [
+        {
+          "kind": "projectile",
+          "range": 6,
+          "damage": 10,
+          "persistent": true
+        },
+        {
+          "kind": "status",
+          "effect": "freeze",
+          "duration": 2
+        }
+      ]
+    },
+    "l": {
+      "name": "Winter Gale",
+      "element": "frost",
+      "mana_cost": 6,
+      "effects": [
+        {
+          "kind": "projectile",
+          "range": 4,
+          "damage": 6,
+          "persistent": true
+        },
+        {
+          "kind": "projectile",
+          "range": 4,
+          "damage": 6,
+          "persistent": true
+        }
+      ]
+    }
+  }
+}
