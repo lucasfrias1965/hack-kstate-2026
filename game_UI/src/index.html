@@ -59,11 +59,12 @@
         </div>
         <div class="modal-body">
           <ul>
-            <li><code>name "Title"</code> — Spell name</li>
-            <li><code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
-            <li><code>projectile range=4 damage=8 persistent=true</code> — Piercing bolt (+1 mana per 4 dmg, +1 if persistent)</li>
-            <li><code>aoe radius=2 damage=10</code> — Area blast (+2 base mana, +1 per 4 dmg)</li>
-            <li><code>apply "freeze" duration=2</code> — Status effect (+1 mana)</li>
+            <li><code>let dmg = 8</code> — Declare a variable (supports numbers, <code>"strings"</code>, <code>true/false</code>, and <code>+</code> / <code>-</code>)</li>
+            <li><code>repeat 3:</code> — Repeat indented spell lines (up to 10×)</li>
+            <li><code>name "Title"</code> & <code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
+            <li><code>projectile range=4 damage=dmg persistent=true</code> — (+1 mana per 4 dmg, +1 if persistent)</li>
+            <li><code>aoe radius=2 damage=dmg</code> — (+2 base mana, +1 per 4 dmg)</li>
+            <li><code>apply "freeze" duration=2</code> — (+1 mana)</li>
           </ul>
           <p class="hint">
             Maximum mana capacity is <strong>20</strong>. Minimum cost per active spell is <strong>1</strong>.
@@ -86,6 +87,17 @@
               <p class="hint">Switch between worn leather parchment and soft slate IDE.</p>
             </div>
             <button id="themeBtn" class="btn-secondary">Switch to Soft IDE</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Spellbook Backup (.json)</strong>
+              <p class="hint">Export your grimoire title and 4 spell slots, or load a saved file.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="exportBtn" class="btn-secondary">Export</button>
+              <button id="importBtn" class="btn-secondary">Import</button>
+              <input type="file" id="importFileInput" accept=".json,application/json" hidden />
+            </div>
           </div>
           <div class="setting-row">
             <div>

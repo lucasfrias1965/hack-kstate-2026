@@ -1,3 +1,4 @@
+// main.js
 import { basicSetup, EditorView } from "codemirror";
 import { python } from "@codemirror/lang-python";
 import { invoke } from "@tauri-apps/api/core";
@@ -6,26 +7,48 @@ const MAX_MANA = 20;
 const STORAGE_KEY = "grimoire_scripts";
 const TITLE_KEY = "grimoire_title";
 
-// 1. Starter spell scripts for hotkeys I, J, K, L
+// 1. Starter pseudocode spell scripts showcasing all DSL features
 const defaultScripts = {
-  i: `# Hotkey [I] - Persistent Frost Bolt
+  i: `# Hotkey [I] - Persistent Frost & Status
 name "Evergreen Spear"
-element "frost"
-projectile range=6 damage=10 persistent=true
+let elem = "frost"
+let dmg = 10
+let linger = true
+
+element elem
+projectile range=6 damage=dmg persistent=linger
 apply "freeze" duration=2
 `,
-  j: `# Hotkey [J] - Ranged Attack
-name "Candy Cane Lance"
+  j: `# Hotkey [J] - Escalating Loop Volley
+name "Candy Cane Barrage"
+let dmg = 4
 element "peppermint"
-projectile range=5 damage=12 persistent=true
+
+repeat 3:
+    projectile range=5 damage=dmg persistent=false
+    dmg = dmg + 4
 `,
-  k: `# Hotkey [K] - Heavy AoE
+  k: `# Hotkey [K] - Mana-Gated Overload (if mana > 10)
 name "Starlight Nova"
+let power = 16
 element "starlight"
-aoe radius=3 damage=16
+
+aoe radius=3 damage=power
 apply "burn" duration=2
+
+if mana > 10:
+    repeat 2:
+        projectile range=4 damage=4 persistent=false
+else:
+    apply "chill" duration=1
 `,
-  l: `# Hotkey [L] - Craft your own spell!
+  l: `# Hotkey [L] - Sandbox (try let, repeat, if/else, aoe, projectile, apply)
+name "Winter Gale"
+let shots = 2
+element "frost"
+
+repeat shots:
+    projectile range=4 damage=6 persistent=true
 `,
 };
 
@@ -43,35 +66,168 @@ let activeKey = "i";
 let compiledSlots = {};
 let syncTimeout;
 
-// Line-by-line mana estimator matching Rust's parse_spell
+// Evaluate literals, variables, and +/- arithmetic
+function evalExpr(expr, vars) {
+  const e = expr.trim();
+  if ((e.startsWith('"') && e.endsWith('"')) || (e.startsWith("'") && e.endsWith("'"))) {
+    return e.slice(1, -1);
+  }
+  if (e.toLowerCase() === "true") return true;
+  if (e.toLowerCase() === "false") return false;
+  if (e.includes("+")) {
+    const [a, b] = e.split("+");
+    return Number(evalExpr(a, vars)) + Number(evalExpr(b, vars));
+  }
+  if (e.includes("-")) {
+    const [a, b] = e.split("-");
+    return Math.max(0, Number(evalExpr(a, vars)) - Number(evalExpr(b, vars)));
+  }
+  if (!Number.isNaN(Number(e))) return Number(e);
+  return vars[e] ?? 0;
+}
+
+// Evaluate comparisons: ==, !=, >=, <=, >, <
+function evalCond(cond, vars) {
+  for (const op of ["==", "!=", ">=", "<=", ">", "<"]) {
+    if (cond.includes(op)) {
+      const [lhs, rhs] = cond.split(op);
+      const a = evalExpr(lhs, vars);
+      const b = evalExpr(rhs, vars);
+      if (op === "==") return a === b;
+      if (op === "!=") return a !== b;
+      if (op === ">=") return Number(a) >= Number(b);
+      if (op === "<=") return Number(a) <= Number(b);
+      if (op === ">") return Number(a) > Number(b);
+      if (op === "<") return Number(a) < Number(b);
+    }
+  }
+  return Boolean(evalExpr(cond, vars));
+}
+
+function skipBlock(lines, start, baseIndent) {
+  let i = start;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (trimmed && !trimmed.startsWith("#") && lines[i].search(/\S/) <= baseIndent) break;
+    i++;
+  }
+  return i;
+}
+
+// Unroll repeat/if/else blocks and variables to match Rust's parse_spell mana cost
 function estimateManaCost(scriptText) {
+  const lines = scriptText.split("\n");
+  const vars = { mana: 0 };
   let rawMana = 0;
   let hasEffects = false;
 
-  for (const rawLine of scriptText.split("\n")) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
+  function runBlock(start, baseIndent) {
+    let i = start;
+    while (i < lines.length) {
+      const raw = lines[i];
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith("#")) {
+        i++;
+        continue;
+      }
 
-    const [cmd, ...rest] = line.split(/\s+/);
-    const args = rest.join(" ");
+      const indent = raw.search(/\S/);
+      if (indent < baseIndent) break;
 
-    if (cmd === "projectile") {
-      hasEffects = true;
-      const dmgMatch = args.match(/\bdamage=(\d+)/);
-      const damage = dmgMatch ? Number(dmgMatch[1]) : 8;
-      const persistent = /\bpersistent=true\b/i.test(args);
-      rawMana += Math.ceil(damage / 4) + (persistent ? 1 : 0);
-    } else if (cmd === "aoe") {
-      hasEffects = true;
-      const dmgMatch = args.match(/\bdamage=(\d+)/);
-      const damage = dmgMatch ? Number(dmgMatch[1]) : 10;
-      rawMana += Math.ceil(damage / 4) + 2;
-    } else if (cmd === "apply") {
-      hasEffects = true;
-      rawMana += 1;
+      // Variable declaration: let x = ...
+      if (trimmed.startsWith("let ")) {
+        const [k, v] = trimmed.slice(4).split("=");
+        if (k && v !== undefined && k.trim() !== "mana") {
+          vars[k.trim()] = evalExpr(v, vars);
+        }
+        i++;
+        continue;
+      }
+
+      // Loop block: repeat N:
+      if (trimmed.startsWith("repeat ") && trimmed.endsWith(":")) {
+        const count = Math.min(10, Number(evalExpr(trimmed.slice(7, -1), vars)) || 0);
+        let nextI = i + 1;
+        while (nextI < lines.length && (!lines[nextI].trim() || lines[nextI].trim().startsWith("#"))) {
+          nextI++;
+        }
+        const childIndent = nextI < lines.length ? lines[nextI].search(/\S/) : baseIndent + 4;
+        if (count === 0) {
+          i = skipBlock(lines, nextI, baseIndent);
+        } else {
+          let endBlock = nextI;
+          for (let c = 0; c < count; c++) {
+            endBlock = runBlock(nextI, childIndent);
+          }
+          i = endBlock;
+        }
+        continue;
+      }
+
+      // Conditional block: if ...: / else:
+      if (trimmed.startsWith("if ") && trimmed.endsWith(":")) {
+        const condTrue = evalCond(trimmed.slice(3, -1), vars);
+        let thenStart = i + 1;
+        while (thenStart < lines.length && (!lines[thenStart].trim() || lines[thenStart].trim().startsWith("#"))) {
+          thenStart++;
+        }
+        const childIndent = thenStart < lines.length ? lines[thenStart].search(/\S/) : baseIndent + 4;
+        const afterThen = condTrue ? runBlock(thenStart, childIndent) : skipBlock(lines, thenStart, baseIndent);
+
+        let peek = afterThen;
+        while (peek < lines.length && (!lines[peek].trim() || lines[peek].trim().startsWith("#"))) peek++;
+
+        if (peek < lines.length && lines[peek].search(/\S/) === baseIndent && lines[peek].trim() === "else:") {
+          let elseStart = peek + 1;
+          while (elseStart < lines.length && (!lines[elseStart].trim() || lines[elseStart].trim().startsWith("#"))) {
+            elseStart++;
+          }
+          const elseIndent = elseStart < lines.length ? lines[elseStart].search(/\S/) : baseIndent + 4;
+          i = !condTrue ? runBlock(elseStart, elseIndent) : skipBlock(lines, elseStart, baseIndent);
+        } else {
+          i = afterThen;
+        }
+        continue;
+      }
+
+      const [cmd, ...rest] = trimmed.split(/\s+/);
+      const args = rest.join(" ");
+
+      // Variable reassignment: x = x + 4
+      if (!["projectile", "aoe", "apply", "name", "element"].includes(cmd) && trimmed.includes("=")) {
+        const [k, v] = trimmed.split("=");
+        if (v !== undefined && k.trim() !== "mana") {
+          vars[k.trim()] = evalExpr(v, vars);
+        }
+        i++;
+        continue;
+      }
+
+      if (cmd === "projectile") {
+        hasEffects = true;
+        const dmgTok = args.match(/\bdamage=([^\s]+)/);
+        const persTok = args.match(/\bpersistent=([^\s]+)/);
+        const damage = dmgTok ? Number(evalExpr(dmgTok[1], vars)) : 8;
+        const persistent = persTok ? Boolean(evalExpr(persTok[1], vars)) : false;
+        rawMana += Math.ceil(damage / 4) + (persistent ? 1 : 0);
+        vars.mana = rawMana;
+      } else if (cmd === "aoe") {
+        hasEffects = true;
+        const dmgTok = args.match(/\bdamage=([^\s]+)/);
+        const damage = dmgTok ? Number(evalExpr(dmgTok[1], vars)) : 10;
+        rawMana += Math.ceil(damage / 4) + 2;
+        vars.mana = rawMana;
+      } else if (cmd === "apply") {
+        hasEffects = true;
+        rawMana += 1;
+        vars.mana = rawMana;
+      }
+      i++;
     }
+    return i;
   }
 
+  runBlock(0, 0);
   return hasEffects ? Math.max(1, rawMana) : 0;
 }
 
@@ -83,6 +239,9 @@ const manaLabel = document.getElementById("manaLabel");
 const syncBtn = document.getElementById("syncBtn");
 const themeBtn = document.getElementById("themeBtn");
 const resetBtn = document.getElementById("resetBtn");
+const exportBtn = document.getElementById("exportBtn");
+const importBtn = document.getElementById("importBtn");
+const importFileInput = document.getElementById("importFileInput");
 const grimoireTitle = document.getElementById("grimoireTitle");
 const editTitleBtn = document.getElementById("editTitleBtn");
 const editorPane = document.querySelector(".editor-pane");
@@ -228,7 +387,7 @@ grimoireTitle.addEventListener("keydown", (e) => {
   }
 });
 
-// 6. Settings & Theme Persistence
+// 6. Settings, Theme Persistence, and JSON Import/Export
 function applyTheme(theme) {
   const isBooklet = theme === "booklet";
   document.body.dataset.theme = isBooklet ? "booklet" : "ide";
@@ -241,6 +400,68 @@ applyTheme(localStorage.getItem("grimoire_theme") || "booklet");
 themeBtn.addEventListener("click", () => {
   const nextTheme = document.body.dataset.theme === "booklet" ? "ide" : "booklet";
   applyTheme(nextTheme);
+});
+
+exportBtn?.addEventListener("click", () => {
+  saveCurrent();
+  const payload = {
+    title: grimoireTitle.textContent.trim() || "Wizard's Grimoire",
+    scripts,
+  };
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const slug = payload.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "grimoire";
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${slug}-spells.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+importBtn?.addEventListener("click", () => {
+  importFileInput.value = "";
+  importFileInput.click();
+});
+
+importFileInput?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  try {
+    const data = JSON.parse(await file.text());
+    const importedScripts = data.scripts ?? data;
+
+    if (!importedScripts || typeof importedScripts !== "object") {
+      throw new Error("Invalid spellbook JSON format.");
+    }
+
+    for (const key of ["i", "j", "k", "l"]) {
+      if (typeof importedScripts[key] === "string") {
+        scripts[key] = importedScripts[key];
+      }
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(scripts));
+
+    if (typeof data.title === "string" && data.title.trim()) {
+      const cleanTitle = data.title.trim();
+      grimoireTitle.textContent = cleanTitle;
+      localStorage.setItem(TITLE_KEY, cleanTitle);
+    }
+
+    compiledSlots = {};
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: scripts[activeKey] },
+    });
+    updateManaBar();
+    await syncSpells();
+    settingsModal.classList.add("hidden");
+  } catch (err) {
+    statusBar.classList.add("error");
+    statusBar.textContent = `Import Error: ${err.message}`;
+    settingsModal.classList.add("hidden");
+  }
 });
 
 resetBtn?.addEventListener("click", () => {
