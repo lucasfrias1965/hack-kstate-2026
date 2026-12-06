@@ -6,7 +6,7 @@ from panda3d.core import PointLight as PandaPointLight   # raw Panda light so sp
 import simplepbr
 import json
 import re
-
+import os
 
 OBSTACLES = []   # (x, z, blocker_radius) terrain registers itself in -- see resolve_collisions()
 # Stored as plain (x, z) floats, not a live entity reference, so it stays correct regardless of
@@ -73,8 +73,8 @@ def find_clear_spot(radius, span, clearing=0, center_x=0, center_z=0, margin=1.5
 # Adding a new hotkey/script to the JSON (even new element or status names) needs
 # no code changes -- unrecognized elements/statuses just fall back to a generic look.
 #------------------------------------------------------------------
-
-def transpile_spell(source):
+#
+#def transpile_spell(source):
 	"""Rewrite grimoire DSL source into equivalent, compilable Python source."""
 	out = []
 	for raw in source.split('\n'):
@@ -107,7 +107,7 @@ def transpile_spell(source):
 	return '\n'.join(out)
 
 
-def load_grimoire(path):
+#def load_grimoire(path):
 	"""Load + precompile every spell script in the grimoire. Returns {hotkey: {...}}."""
 	book = {}
 	try:
@@ -144,7 +144,7 @@ def auto_spell_cost(actions):
 	return max(1, round(total))
 
 
-def run_spell(code, mana):
+#def run_spell(code, mana):
 	"""Execute one spell's compiled code and return (spell_name, [action, ...], mana_cost)."""
 	actions = []
 	state = {'name': 'Unnamed Spell', 'element': 'arcane', 'cost': None}
@@ -178,6 +178,33 @@ def run_spell(code, mana):
 
 	mana_cost = state['cost'] if state['cost'] is not None else auto_spell_cost(actions)
 	return state['name'], actions, mana_cost
+
+def load_etched_spells():
+    """Load precompiled slot spells written by Rust."""
+    path = os.environ.get("GRIMOIRE_SPELLS_PATH") or str(Path(__file__).resolve().parent.parent / "etched_spells.json")
+    try:
+        slots = json.loads(Path(path).read_text()).get("slots", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+    book = {}
+    for key, spell in slots.items():
+        if not spell:
+            continue
+        actions = []
+        for fx in spell.get("effects", []):
+            kind = fx.get("kind")
+            if kind == "projectile":
+                actions.append({"type": "projectile", "element": spell["element"], "range": fx["range"], "damage": fx["damage"], "persistent": fx["persistent"]})
+            elif kind == "aoe":
+                actions.append({"type": "aoe", "element": spell["element"], "radius": fx["radius"], "damage": fx["damage"]})
+            elif kind == "status" and actions:
+                actions[-1]["status"] = fx["effect"]
+                actions[-1]["status_duration"] = fx["duration"]
+        book[key] = {"name": spell["name"], "cost": spell["mana_cost"], "actions": actions}
+    return book
+
+
 
 
 ELEMENT_COLORS = {
@@ -351,8 +378,7 @@ class Bobcat(Entity):
 		spell = GRIMOIRE.get(hotkey)
 		if not spell:
 			return
-		spell_name, actions, cost = run_spell(spell['code'], self.mana)
-
+		spell_name, actions, cost = spell['name'], spell['actions'], spell['cost']
 		if self.mana < cost:
 			self.last_cast = f'{spell_name} -- needs {cost} mana (have {int(self.mana)})'
 			self.last_cast_timer = 1.5
@@ -447,7 +473,7 @@ class Skeleton(Entity):
 
 	def __init__(self, target=None, **kwargs):
 		super().__init__(**kwargs)
-		self.health = 10
+		self.health = 20
 		self.speed = 2
 		self.target = target
 		self.attack_cd = 0
@@ -811,7 +837,7 @@ class Floor(Entity):
 
 
 if __name__ == "__main__":
-    app = Ursina()
+    app = Ursina(fullscreen = True)
 
     # ursina sizes the window via a float ("win-size 1344.0 840.0"), which Panda3D's config
     # parser rejects (logged as "Invalid integer value for ConfigVariable win-size") -- it
@@ -824,7 +850,7 @@ if __name__ == "__main__":
 
     Text.default_font = 'assets/ChicagoFLF.ttf'   # a real pixel-era font instead of Arial/OpenSans
 
-    GRIMOIRE = load_grimoire('assets/grimoire.json')   # hotkey -> precompiled spell
+    GRIMOIRE = load_etched_spells()   # hotkey -> precompiled spell
 
     simplepbr.init(enable_fog=True)   # fog is OFF by default in simplepbr -- without this, fog_color/fog_density below do nothing
     sky_tex = load_texture('assets/snow_sky.png')
