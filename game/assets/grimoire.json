@@ -1,0 +1,9 @@
+{
+  "title": "Wizard's Grimoire",
+  "scripts": {
+    "i": "# Hotkey [I] - Persistent Frost & Status\nname \"Evergreen Spear\"\nlet elem = \"frost\"\nlet dmg = 10\nlet linger = true\n\nelement elem\nprojectile range=6 damage=dmg persistent=linger\napply \"freeze\" duration=2\n",
+    "j": "# Hotkey [J] - Escalating Loop Volley\nname \"Candy Cane Barrage\"\nlet dmg = 4\nelement \"peppermint\"\n\nrepeat 3:\n    projectile range=5 damage=dmg persistent=false\n    dmg = dmg + 4\n",
+    "k": "# Hotkey [K] - Mana-Gated Overload (if mana > 10)\nname \"Starlight Nova\"\nlet power = 16\nelement \"starlight\"\n\naoe radius=3 damage=power\napply \"burn\" duration=2\n\nif mana > 10:\n    repeat 2:\n        projectile range=4 damage=4 persistent=false\nelse:\n    apply \"chill\" duration=1\n",
+    "l": "# Hotkey [L] - Sandbox (try let, repeat, if/else, aoe, projectile, apply)\nname \"Winter Gale\"\nlet shots = 2\nelement \"frost\"\n\nrepeat shots:\n    projectile range=4 damage=6 persistent=true\n"
+  }
+}
