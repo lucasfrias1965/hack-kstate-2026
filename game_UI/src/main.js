@@ -72,17 +72,34 @@ const els = {
   grimoireTitle: $("grimoireTitle"),
   editTitleBtn: $("editTitleBtn"),
   settingsModal: $("settingsModal"),
+  workspace: $("workspace"),
+  bookCover: $("bookCover"),
+  coverPlate: $("coverPlate"),
+  fadeCurtain: $("fadeCurtain"),
   editorPane: document.querySelector(".editor-pane"),
   tabs: document.querySelectorAll(".tab"),
 };
 
-// --- PROCEDURAL CANDLE & PARCHMENT AUDIO ENGINE ---
+// --- PROCEDURAL CANDLE & PARCHMENT AUDIO ENGINE (VISUAL-SYNCED) ---
 class CandleAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.enabled = localStorage.getItem(KEYS.sound) === "on";
     this._lastQuill = 0;
+    this._gustBusy = false;
+  }
+
+  setFlamePose({ x = 0, y = 0, skew = 0, rot = 0, opacity = 0.93, ms = 180 } = {}) {
+    const root = document.documentElement.style;
+    root.setProperty("--flame-transition", `${ms}ms ease-out`);
+    root.setProperty("--flame-x", `${x}px`);
+    root.setProperty("--flame-y", `${y}px`);
+    root.setProperty("--flame-skew", `${skew}deg`);
+    root.setProperty("--flame-rot", `${rot}deg`);
+    root.setProperty("--flame-opacity", `${opacity}`);
+    root.setProperty("--shadow-x", `${(10 - x * 0.35).toFixed(1)}px`);
+    root.setProperty("--shadow-y", `${(14 + y * 0.45).toFixed(1)}px`);
   }
 
   init() {
@@ -94,15 +111,15 @@ class CandleAudio {
     this.master.gain.value = 0.0;
     this.master.connect(this.ctx.destination);
 
-    // Continuous low warm-air hum
+    // Very soft low warm-air hum
     const bufferSize = this.ctx.sampleRate * 2;
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     let last = 0;
     for (let i = 0; i < bufferSize; i++) {
       const white = Math.random() * 2 - 1;
-      data[i] = ((last + 0.04 * white) / 1.04) * 1.8;
-      last = data[i] / 1.8;
+      data[i] = ((last + 0.04 * white) / 1.04) * 1.4;
+      last = data[i] / 1.4;
     }
 
     const air = this.ctx.createBufferSource();
@@ -111,73 +128,126 @@ class CandleAudio {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = "bandpass";
-    filter.frequency.value = 260;
-    filter.Q.value = 1.2;
+    filter.frequency.value = 190;
+    filter.Q.value = 1.0;
 
     const airGain = this.ctx.createGain();
-    airGain.gain.value = 0.035;
+    airGain.gain.value = 0.009;
 
     air.connect(filter).connect(airGain).connect(this.master);
     air.start();
-
-    this.scheduleEvents();
   }
 
+  // Quiet, warm wood-log pop & ember snap
   triggerCrackle() {
-    if (!this.ctx || !this.enabled || document.body.dataset.theme !== "booklet") return;
-    const now = this.ctx.currentTime;
-    const len = Math.floor(this.ctx.sampleRate * (0.015 + Math.random() * 0.025));
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
+    if (document.body.dataset.theme !== "booklet") return;
+
+    if (!this._gustBusy) {
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      this.setFlamePose({
+        x: dir * (4 + Math.random() * 4),
+        y: 2 + Math.random() * 2,
+        skew: dir * (1.1 + Math.random() * 0.8),
+        rot: dir * 0.25,
+        opacity: 0.84 + Math.random() * 0.05,
+        ms: 90,
+      });
+      setTimeout(() => {
+        if (!this._gustBusy) this.setFlamePose({ ms: 220 });
+      }, 110);
     }
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
 
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.value = 1400 + Math.random() * 1800;
+    const pops = 1 + Math.floor(Math.random() * 2);
+    for (let p = 0; p < pops; p++) {
+      const t = now + p * (0.018 + Math.random() * 0.025);
+      const len = Math.floor(this.ctx.sampleRate * (0.012 + Math.random() * 0.014));
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+      }
 
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.06 + Math.random() * 0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
 
-    src.connect(hp).connect(g).connect(this.master);
-    src.start(now);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 950 + Math.random() * 550;
+      bp.Q.value = 2.6;
+
+      const g = this.ctx.createGain();
+      const peak = (0.018 + Math.random() * 0.018) * (p === 0 ? 1 : 0.65);
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.028);
+
+      src.connect(bp).connect(g).connect(this.master);
+      src.start(t);
+    }
   }
 
+  // Soft, low distant draft breeze
   triggerFlutter() {
-    if (!this.ctx || !this.enabled || document.body.dataset.theme !== "booklet") return;
+    if (document.body.dataset.theme !== "booklet") return;
+
+    this._gustBusy = true;
+    const dur = 0.85 + Math.random() * 0.45;
+    const stepMs = (dur * 1000) / 4;
+
+    this.setFlamePose({ x: -34, y: 10, skew: -6.5, rot: -1.6, opacity: 0.7, ms: stepMs });
+    setTimeout(() => {
+      this.setFlamePose({ x: 26, y: -8, skew: 5.2, rot: 1.3, opacity: 0.99, ms: stepMs });
+    }, stepMs);
+    setTimeout(() => {
+      this.setFlamePose({ x: -18, y: 6, skew: -3.8, rot: -0.9, opacity: 0.74, ms: stepMs });
+    }, stepMs * 2);
+    setTimeout(() => {
+      this.setFlamePose({ ms: stepMs * 1.4 });
+      this._gustBusy = false;
+    }, stepMs * 3);
+
+    if (!this.ctx || !this.enabled) return;
     const now = this.ctx.currentTime;
-    const dur = 0.65 + Math.random() * 0.5;
     const len = Math.floor(this.ctx.sampleRate * dur);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const ch = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      ch[i] = (last + 0.06 * white) / 1.06;
+      last = ch[i];
+    }
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.setValueAtTime(180, now);
-    bp.frequency.linearRampToValueAtTime(420, now + dur * 0.4);
-    bp.frequency.linearRampToValueAtTime(160, now + dur);
-    bp.Q.value = 2.0;
+    bp.frequency.setValueAtTime(130, now);
+    bp.frequency.linearRampToValueAtTime(240, now + dur * 0.45);
+    bp.frequency.linearRampToValueAtTime(120, now + dur);
+    bp.Q.value = 1.4;
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.075, now + dur * 0.35);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.022, now + dur * 0.4);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     src.connect(bp).connect(g).connect(this.master);
     src.start(now);
   }
 
   triggerPageTurn() {
-    if (!this.enabled || document.body.dataset.theme !== "booklet") return;
+    if (document.body.dataset.theme !== "booklet") return;
+
+    this.setFlamePose({ x: 22, y: 5, skew: 4.5, rot: 1.0, opacity: 0.78, ms: 120 });
+    setTimeout(() => this.setFlamePose({ x: -10, y: -2, skew: -2.0, rot: -0.4, opacity: 0.96, ms: 150 }), 130);
+    setTimeout(() => this.setFlamePose({ ms: 260 }), 290);
+
+    if (!this.enabled) return;
     this.init();
     if (this.ctx.state === "suspended") this.ctx.resume();
 
@@ -251,68 +321,280 @@ class CandleAudio {
     src.start(now);
   }
 
+  // Ominous deep rune-scratch + eerie minor-second low drone
   triggerEtch() {
     if (!this.enabled || document.body.dataset.theme !== "booklet") return;
     this.init();
     if (this.ctx.state === "suspended") this.ctx.resume();
 
-    const base = this.ctx.currentTime;
-    [0, 0.095, 0.19].forEach((offset, idx) => {
-      const t = base + offset;
-      const pitchScale = 1 + idx * 0.14;
+    const now = this.ctx.currentTime;
+    const dur = 0.58;
 
-      const strikeDur = 0.07;
-      const len = Math.floor(this.ctx.sampleRate * strikeDur);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const ch = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
-      }
+    // 1. Gritty, ragged blade/nib carving across stone/parchment
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const rasp = 0.45 + 0.55 * Math.sin(t * Math.PI * 26) * Math.cos(t * Math.PI * 7);
+      const env = Math.sin(t * Math.PI);
+      ch[i] = (Math.random() * 2 - 1) * rasp * env;
+    }
 
-      const noise = this.ctx.createBufferSource();
-      noise.buffer = buf;
+    const scrape = this.ctx.createBufferSource();
+    scrape.buffer = buf;
 
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(1900 * pitchScale, t);
-      bp.frequency.exponentialRampToValueAtTime(750, t + strikeDur);
-      bp.Q.value = 2.4;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1150, now);
+    bp.frequency.exponentialRampToValueAtTime(2900, now + dur * 0.42);
+    bp.frequency.exponentialRampToValueAtTime(820, now + dur);
+    bp.Q.value = 4.6;
 
-      const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(0.16, t);
-      nGain.gain.exponentialRampToValueAtTime(0.001, t + strikeDur);
+    const scrapeGain = this.ctx.createGain();
+    scrapeGain.gain.setValueAtTime(0.001, now);
+    scrapeGain.gain.linearRampToValueAtTime(0.14, now + 0.07);
+    scrapeGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
 
-      noise.connect(bp).connect(nGain).connect(this.master);
-      noise.start(t);
+    scrape.connect(bp).connect(scrapeGain).connect(this.master);
+    scrape.start(now);
 
+    // 2. Ominous low minor-second swell (D2 + Eb2)
+    [73.42, 77.78].forEach((freq) => {
       const osc = this.ctx.createOscillator();
       osc.type = "triangle";
-      osc.frequency.setValueAtTime(155 * pitchScale, t);
-      osc.frequency.exponentialRampToValueAtTime(52, t + 0.09);
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.88, now + dur + 0.25);
 
-      const oGain = this.ctx.createGain();
-      oGain.gain.setValueAtTime(0.14, t);
-      oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(240, now);
 
-      osc.connect(oGain).connect(this.master);
-      osc.start(t);
-      osc.stop(t + 0.095);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(0.075, now + 0.16);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + dur + 0.28);
+
+      osc.connect(lp).connect(g).connect(this.master);
+      osc.start(now);
+      osc.stop(now + dur + 0.3);
     });
   }
 
-  scheduleEvents() {
+  // Book half-fold onto dark wood table + single clean oak slam + fade to black
+  triggerBookFoldAndFade() {
+    if (els.coverPlate) {
+      els.coverPlate.textContent = "Winter Nightmare";
+    }
+
+    if (els.workspace) {
+      els.workspace.classList.remove("book-folding");
+      void els.workspace.offsetWidth;
+      els.workspace.classList.add("book-folding");
+    }
+
+    if (els.fadeCurtain) {
+      els.fadeCurtain.classList.remove("active");
+      void els.fadeCurtain.offsetWidth;
+      els.fadeCurtain.classList.add("active");
+    }
+
+    setTimeout(() => {
+      els.workspace?.classList.remove("book-folding");
+      els.fadeCurtain?.classList.remove("active");
+    }, 3850);
+
+    if (!this.enabled || document.body.dataset.theme !== "booklet") return;
+    this.init();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const now = this.ctx.currentTime;
+
+    // 1. Air displacement whoosh as front cover swings across (0.45s - 1.04s)
+    const sweepStart = now + 0.45;
+    const sweepDur = 0.59;
+    const sweepLen = Math.floor(this.ctx.sampleRate * sweepDur);
+    const sweepBuf = this.ctx.createBuffer(1, sweepLen, this.ctx.sampleRate);
+    const sweepCh = sweepBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < sweepLen; i++) {
+      const w = Math.random() * 2 - 1;
+      sweepCh[i] = (last + 0.08 * w) / 1.08;
+      last = sweepCh[i];
+    }
+
+    const air = this.ctx.createBufferSource();
+    air.buffer = sweepBuf;
+
+    const airBp = this.ctx.createBiquadFilter();
+    airBp.type = "bandpass";
+    airBp.frequency.setValueAtTime(120, sweepStart);
+    airBp.frequency.exponentialRampToValueAtTime(280, sweepStart + sweepDur);
+    airBp.Q.value = 1.4;
+
+    const airGain = this.ctx.createGain();
+    airGain.gain.setValueAtTime(0.001, sweepStart);
+    airGain.gain.linearRampToValueAtTime(0.08, sweepStart + sweepDur * 0.8);
+    airGain.gain.exponentialRampToValueAtTime(0.001, sweepStart + sweepDur);
+
+    air.connect(airBp).connect(airGain).connect(this.master);
+    air.start(sweepStart);
+
+    // 2. Single solid oak cover slam at 1.04s (matches 28% keyframe impact)
+    const slamTime = now + 1.04;
+
+    const thudOsc = this.ctx.createOscillator();
+    thudOsc.type = "sine";
+    thudOsc.frequency.setValueAtTime(112, slamTime);
+    thudOsc.frequency.exponentialRampToValueAtTime(32, slamTime + 0.28);
+
+    const thudGain = this.ctx.createGain();
+    thudGain.gain.setValueAtTime(0.36, slamTime);
+    thudGain.gain.exponentialRampToValueAtTime(0.0005, slamTime + 0.3);
+
+    thudOsc.connect(thudGain).connect(this.master);
+    thudOsc.start(slamTime);
+    thudOsc.stop(slamTime + 0.32);
+
+    const woodLen = Math.floor(this.ctx.sampleRate * 0.16);
+    const woodBuf = this.ctx.createBuffer(1, woodLen, this.ctx.sampleRate);
+    const woodCh = woodBuf.getChannelData(0);
+    for (let i = 0; i < woodLen; i++) {
+      woodCh[i] = (Math.random() * 2 - 1) * Math.exp(-i / (woodLen * 0.22));
+    }
+
+    const woodSrc = this.ctx.createBufferSource();
+    woodSrc.buffer = woodBuf;
+
+    const woodLp = this.ctx.createBiquadFilter();
+    woodLp.type = "lowpass";
+    woodLp.frequency.setValueAtTime(480, slamTime);
+    woodLp.frequency.exponentialRampToValueAtTime(130, slamTime + 0.16);
+
+    const woodGain = this.ctx.createGain();
+    woodGain.gain.setValueAtTime(0.26, slamTime);
+    woodGain.gain.exponentialRampToValueAtTime(0.001, slamTime + 0.16);
+
+    woodSrc.connect(woodLp).connect(woodGain).connect(this.master);
+    woodSrc.start(slamTime);
+  }
+
+  // Visual-only golden flame flare
+  triggerEtchSuccess() {
+    if (document.body.dataset.theme !== "booklet") return;
+
+    this._gustBusy = true;
+    document.body.classList.remove("etch-error");
+    document.body.classList.add("etch-flare");
+    document.documentElement.style.setProperty("--flame-scale", "1.14");
+    this.setFlamePose({ x: 18, y: -12, skew: 2.5, rot: 0.6, opacity: 1, ms: 260 });
+
+    setTimeout(() => {
+      document.body.classList.remove("etch-flare");
+      document.documentElement.style.setProperty("--flame-scale", "1");
+      this.setFlamePose({ ms: 550 });
+      this._gustBusy = false;
+    }, 650);
+  }
+
+  triggerEtchFail() {
+    if (document.body.dataset.theme !== "booklet") return;
+
+    this._gustBusy = true;
+    document.body.classList.remove("etch-flare");
+    document.body.classList.add("etch-error");
+    document.documentElement.style.setProperty("--flame-scale", "0.9");
+    this.setFlamePose({ x: -28, y: 12, skew: -6, rot: -1.4, opacity: 0.95, ms: 110 });
+
+    setTimeout(() => {
+      this.setFlamePose({ x: 20, y: 8, skew: 4.5, rot: 1.1, opacity: 0.55, ms: 120 });
+    }, 120);
+
+    setTimeout(() => {
+      this.setFlamePose({ x: -14, y: 10, skew: -3.2, rot: -0.8, opacity: 0.85, ms: 140 });
+    }, 250);
+
+    setTimeout(() => {
+      document.body.classList.remove("etch-error");
+      document.documentElement.style.setProperty("--flame-scale", "1");
+      this.setFlamePose({ ms: 420 });
+      this._gustBusy = false;
+    }, 520);
+
+    if (!this.enabled) return;
+    this.init();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const now = this.ctx.currentTime;
+    const dur = 0.52;
+
+    [235, 249].forEach((startFreq) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(64, now + dur);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(950, now);
+      lp.frequency.exponentialRampToValueAtTime(180, now + dur);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.055, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(lp).connect(g).connect(this.master);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    });
+
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const stutter = 0.5 + 0.5 * Math.sin(i * 0.09);
+      ch[i] = (Math.random() * 2 - 1) * stutter;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(3400, now);
+    bp.frequency.exponentialRampToValueAtTime(900, now + dur);
+    bp.Q.value = 1.8;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.09, now);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    noise.connect(bp).connect(nGain).connect(this.master);
+    noise.start(now);
+  }
+
+  startLoop() {
     const loop = () => {
-      if (this.enabled && document.body.dataset.theme === "booklet") {
-        if (Math.random() < 0.72) {
+      if (document.body.dataset.theme === "booklet") {
+        const roll = Math.random();
+        if (roll < 0.22) {
+          this.triggerFlutter();
+        } else if (roll < 0.65) {
           this.triggerCrackle();
           if (Math.random() < 0.35) {
-            setTimeout(() => this.triggerCrackle(), 60 + Math.random() * 110);
+            setTimeout(() => this.triggerCrackle(), 85 + Math.random() * 110);
           }
-        } else {
-          this.triggerFlutter();
+        } else if (!this._gustBusy) {
+          this.setFlamePose({
+            x: (Math.random() - 0.5) * 4,
+            y: (Math.random() - 0.5) * 2,
+            skew: (Math.random() - 0.5) * 0.8,
+            opacity: 0.92 + Math.random() * 0.04,
+            ms: 900,
+          });
         }
       }
-      setTimeout(loop, 900 + Math.random() * 2600);
+      setTimeout(loop, 1100 + Math.random() * 2400);
     };
     loop();
   }
@@ -339,6 +621,7 @@ class CandleAudio {
 }
 
 const candleAudio = new CandleAudio();
+candleAudio.startLoop();
 document.addEventListener("pointerdown", () => candleAudio.syncState(), { once: true });
 els.soundBtn?.addEventListener("click", () => candleAudio.toggle());
 
@@ -438,11 +721,12 @@ $("tabs")?.addEventListener("click", (e) => {
   updateManaBar();
 });
 
-// 3. Compile, Etch & Launch
+// 3. Compile, Etch, Fold Book onto Wood Table, Fade to Black & Launch `game/main.py`
 async function etchSpells() {
   saveCurrent();
   const cost = await updateManaBar();
   if (cost > MAX_MANA) {
+    candleAudio.triggerEtchFail();
     setStatus(`Mana Overflow: Spell requires ${cost} mana (Max ${MAX_MANA}).`, true);
     return;
   }
@@ -450,15 +734,18 @@ async function etchSpells() {
   candleAudio.triggerEtch();
   setStatus("Etching spells into Grimoire...");
   try {
+    setTimeout(() => candleAudio.triggerBookFoldAndFade(), 350);
     const res = await invoke("etch_and_launch", { scripts });
     compiledSlots = res.slots;
     await updateManaBar();
+    candleAudio.triggerEtchSuccess();
     setStatus(
       res.game_launched
-        ? `Etched to ${res.saved_to} & launched game!`
+        ? `Etched to ${res.saved_to} & launched game/main.py!`
         : `Etched to ${res.saved_to} (game updated).`
     );
   } catch (err) {
+    candleAudio.triggerEtchFail();
     setStatus(`Inscription Error: ${err}`, true);
   }
 }

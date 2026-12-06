@@ -37,12 +37,13 @@ pub struct AppState {
     game_process: Mutex<Option<Child>>,
 }
 
-// --- 2. PATHS ---
+// --- 2. PATHS (SHARED JSON + PYTHON ENTRYPOINT) ---
 
+/// Resolves `hack-kstate-2026/` from `game_UI/src-tauri/`
 fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
+        .parent() // game_UI/
+        .and_then(|p| p.parent()) // hack-kstate-2026/
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -402,7 +403,6 @@ pub struct EtchResult {
     pub game_launched: bool,
 }
 
-/// Live mana preview using the exact compiler rules (allows > MAX_MANA for UI warning)
 #[tauri::command]
 fn preview_mana(hotkey: String, code: String) -> Result<u32, String> {
     let ctx = compile_ctx(&hotkey, &code)?;
@@ -422,6 +422,7 @@ fn etch_and_launch(
         })
         .collect::<Result<_, String>>()?;
 
+    // 1. Atomically write compiled spells to `hack-kstate-2026/etched_spells.json`
     let save_path = spell_save_path();
     let tmp_path = save_path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(&EtchedSaveFile { slots: slots.clone() })
@@ -430,6 +431,7 @@ fn etch_and_launch(
     fs::write(&tmp_path, json).map_err(|e| format!("Failed writing temp spell file: {e}"))?;
     fs::rename(&tmp_path, &save_path).map_err(|e| format!("Failed saving etched_spells.json: {e}"))?;
 
+    // 2. Launch `hack-kstate-2026/game/main.py` if not already running
     let mut proc_guard = state.game_process.lock().map_err(|e| e.to_string())?;
     let still_running = proc_guard
         .as_mut()
@@ -439,16 +441,23 @@ fn etch_and_launch(
     let mut game_launched = false;
     if !still_running {
         let root = project_root();
-        let game_script = root.join("main.py");
+        let game_dir = root.join("game");
+        let game_script = game_dir.join("main.py");
         if game_script.exists() {
             let child = Command::new("python3")
                 .arg(&game_script)
                 .env("GRIMOIRE_SPELLS_PATH", &save_path)
-                .current_dir(&root)
+                .current_dir(&game_dir)
                 .spawn()
-                .map_err(|e| format!("Spells saved, but failed to start Python game: {e}"))?;
+                .map_err(|e| format!("Spells saved, but failed to start game/main.py: {e}"))?;
             *proc_guard = Some(child);
             game_launched = true;
+        } else {
+            return Err(format!(
+                "Spells saved to {}, but missing entrypoint: {}",
+                save_path.display(),
+                game_script.display()
+            ));
         }
     }
 

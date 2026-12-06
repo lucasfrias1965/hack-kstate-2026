@@ -44,6 +44,32 @@ body {
   overflow: hidden;
 }
 
+/* Full-screen Fade Curtain (fades to black after book centers on table, then unfades) */
+.fade-curtain {
+  position: fixed;
+  inset: 0;
+  background: rgb(5, 2, 1);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 60;
+}
+
+@keyframes screenFadeCycle {
+  0%, 56% {
+    opacity: 0;
+  }
+  74%, 84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.fade-curtain.active {
+  animation: screenFadeCycle 3.8s ease-in-out forwards;
+}
+
 /* Dark Worn Leather Desk */
 body[data-theme="booklet"] {
   background-image:
@@ -51,122 +77,7 @@ body[data-theme="booklet"] {
     url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='l'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4'/%3E%3CfeColorMatrix values='0.3 0 0 0 0.12 0 0.14 0 0 0.04 0 0 0.08 0 0.02 0 0 0 0.5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23l)'/%3E%3C/svg%3E");
 }
 
-/* Idle micro-flickers punctuated by sweeping breeze waves */
-@keyframes candleWave {
-  /* Calm idle with tiny wick micro-flickers (0% - 58%) */
-  0%, 100% {
-    opacity: 0.93;
-    transform: translate(0, 0) skewX(0deg) rotate(0deg);
-  }
-  11% {
-    opacity: 0.87;
-    transform: translate(-4px, 2px) skewX(-0.9deg) rotate(-0.2deg);
-  }
-  13% {
-    opacity: 0.95;
-    transform: translate(3px, -1px) skewX(0.7deg) rotate(0.15deg);
-  }
-  26% {
-    opacity: 0.89;
-    transform: translate(5px, -2px) skewX(1.1deg) rotate(0.3deg);
-  }
-  41% {
-    opacity: 0.86;
-    transform: translate(-6px, 3px) skewX(-1.3deg) rotate(-0.3deg);
-  }
-  43% {
-    opacity: 0.94;
-    transform: translate(2px, -1px) skewX(0.5deg) rotate(0.1deg);
-  }
-  58% {
-    opacity: 0.93;
-    transform: translate(0, 0) skewX(0deg) rotate(0deg);
-  }
-
-  /* Breeze 1: Sweeping wave across the book */
-  61% {
-    opacity: 0.72;
-    transform: translate(-34px, 10px) skewX(-6.5deg) rotate(-1.6deg);
-  }
-  64% {
-    opacity: 0.98;
-    transform: translate(26px, -8px) skewX(5.2deg) rotate(1.3deg);
-  }
-  67% {
-    opacity: 0.68;
-    transform: translate(-22px, 7px) skewX(-4.4deg) rotate(-1.1deg);
-  }
-  70% {
-    opacity: 0.95;
-    transform: translate(12px, -4px) skewX(2.4deg) rotate(0.6deg);
-  }
-  73% {
-    opacity: 0.92;
-    transform: translate(0, 0) skewX(0deg) rotate(0deg);
-  }
-
-  /* Second idle plateau with tiny twitch (73% - 89%) */
-  80% {
-    opacity: 0.88;
-    transform: translate(-4px, 2px) skewX(-0.8deg) rotate(-0.2deg);
-  }
-  82% {
-    opacity: 0.95;
-    transform: translate(3px, -1px) skewX(0.6deg) rotate(0.15deg);
-  }
-  89% {
-    opacity: 0.93;
-    transform: translate(2px, -1px) skewX(0.4deg) rotate(0.1deg);
-  }
-
-  /* Breeze 2: Gentle wave */
-  92% {
-    opacity: 0.76;
-    transform: translate(28px, 6px) skewX(5.5deg) rotate(1.2deg);
-  }
-  95% {
-    opacity: 0.86;
-    transform: translate(-14px, -3px) skewX(-2.8deg) rotate(-0.6deg);
-  }
-}
-
-@keyframes candleSway {
-  0%, 100% {
-    transform: translateX(0) scaleX(1);
-  }
-  33% {
-    transform: translateX(18px) scaleX(1.06);
-  }
-  66% {
-    transform: translateX(-16px) scaleX(0.95);
-  }
-}
-
-/* Directional shadows cast down-right away from the upper-left candle */
-@keyframes candleShadow {
-  0%, 58%, 73%, 100% {
-    filter:
-      drop-shadow(10px 14px 12px rgba(12, 5, 1, 0.78))
-      drop-shadow(22px 28px 28px rgba(6, 2, 0, 0.85));
-  }
-  12%, 42% {
-    filter:
-      drop-shadow(12px 16px 13px rgba(12, 5, 1, 0.82))
-      drop-shadow(25px 31px 30px rgba(6, 2, 0, 0.88));
-  }
-  61%, 67% {
-    filter:
-      drop-shadow(18px 22px 16px rgba(12, 5, 1, 0.88))
-      drop-shadow(34px 40px 36px rgba(6, 2, 0, 0.94));
-  }
-  64%, 92% {
-    filter:
-      drop-shadow(6px 10px 10px rgba(12, 5, 1, 0.72))
-      drop-shadow(16px 22px 24px rgba(6, 2, 0, 0.8));
-  }
-}
-
-/* Crisp off-center candle cone: clearly lights the book without washing out text */
+/* Audio-synced off-center candle cone */
 body[data-theme="booklet"]::after {
   content: "";
   position: fixed;
@@ -175,6 +86,13 @@ body[data-theme="booklet"]::after {
   z-index: 4;
   will-change: transform, opacity;
   mix-blend-mode: multiply;
+  opacity: var(--flame-opacity, 0.93);
+  transform:
+    translate(var(--flame-x, 0px), var(--flame-y, 0px))
+    skewX(var(--flame-skew, 0deg))
+    rotate(var(--flame-rot, 0deg))
+    scale(var(--flame-scale, 1));
+  transition: transform 0.22s ease-out, opacity 0.2s ease-out;
   background: radial-gradient(
     ellipse 68% 62% at 28% 36%,
     rgba(255, 244, 214, 1) 0%,
@@ -182,9 +100,30 @@ body[data-theme="booklet"]::after {
     rgba(218, 164, 88, 0.84) 70%,
     rgba(92, 48, 16, 0.52) 100%
   );
-  animation:
-    candleWave 18s infinite ease-in-out,
-    candleSway 23s infinite ease-in-out alternate;
+}
+
+/* Golden bloom when spells etch successfully */
+body.etch-flare[data-theme="booklet"]::after {
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    ellipse 78% 72% at 34% 40%,
+    rgba(255, 232, 145, 0.52) 0%,
+    rgba(255, 185, 65, 0.26) 46%,
+    rgba(218, 140, 32, 0.08) 76%,
+    transparent 100%
+  );
+}
+
+/* Deep blood-crimson flame sputter when mana overflows or etching fails */
+body.etch-error[data-theme="booklet"]::after {
+  mix-blend-mode: multiply;
+  background: radial-gradient(
+    ellipse 74% 68% at 30% 38%,
+    rgba(190, 24, 34, 0.96) 0%,
+    rgba(130, 12, 20, 0.9) 46%,
+    rgba(68, 5, 10, 0.78) 76%,
+    rgba(28, 2, 4, 0.65) 100%
+  );
 }
 
 button {
@@ -377,21 +316,219 @@ body[data-theme="booklet"] .btn-primary:active {
   text-shadow: 0 1px 3px black;
 }
 
-/* Workspace & Faux Pages with Candlelight Cast Shadows */
+/* Workspace, Dark Wood Table Reveal & Faux Pages */
 .workspace {
   flex: 1;
   display: flex;
   min-height: 0;
   padding: 18px 32px 24px;
   position: relative;
+  perspective: 1800px;
 }
 
 body[data-theme="booklet"] .workspace {
-  animation: candleShadow 18s infinite ease-in-out;
+  filter:
+    drop-shadow(var(--shadow-x, 10px) var(--shadow-y, 14px) 12px rgba(12, 5, 1, 0.78))
+    drop-shadow(calc(var(--shadow-x, 10px) * 2.1) calc(var(--shadow-y, 14px) * 2) 28px rgba(6, 2, 0, 0.85));
+  transition: filter 0.22s ease-out;
 }
 
 body[data-theme="ide"] .workspace {
   padding: 0;
+}
+
+/* Dark Wood Table Revealed Underneath When Book Folds in Half */
+.wood-table {
+  display: none;
+}
+
+body[data-theme="booklet"] .wood-table {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 48%, rgba(255, 190, 95, 0.14), rgba(8, 3, 1, 0.9) 82%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(22, 10, 4, 0.45) 0px,
+      rgba(48, 24, 10, 0.25) 68px,
+      rgba(16, 7, 2, 0.55) 140px,
+      rgba(42, 20, 8, 0.3) 210px
+    ),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='wood'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.015 0.18' numOctaves='4' seed='11'/%3E%3CfeColorMatrix values='0.26 0 0 0 0.11  0 0.13 0 0 0.04  0 0 0.06 0 0.01  0 0 0 0.65 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23wood)'/%3E%3C/svg%3E"),
+    rgb(28, 13, 5);
+}
+
+@keyframes woodReveal {
+  0% {
+    opacity: 0;
+  }
+  10%, 82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+body[data-theme="booklet"] .workspace.book-folding .wood-table {
+  animation: woodReveal 3.8s ease-in-out forwards;
+}
+
+/* Clip away the left half as the cover folds over, then hide pages once closed */
+@keyframes pagesFoldAway {
+  0% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+  16% {
+    opacity: 1;
+    clip-path: inset(0 0 0 50%);
+  }
+  28% {
+    opacity: 0;
+    clip-path: inset(0 0 0 50%);
+  }
+  84% {
+    opacity: 0;
+    clip-path: inset(0 0 0 50%);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+body[data-theme="booklet"] .workspace.book-folding .editor-pane,
+body[data-theme="booklet"] .workspace.book-folding::before,
+body[data-theme="booklet"] .workspace.book-folding::after {
+  animation: pagesFoldAway 3.8s ease-in-out forwards;
+}
+
+/* Half-Width Hinged Leather Cover (folds from center spine onto right half, then zooms out & centers) */
+.book-cover {
+  display: none;
+}
+
+body[data-theme="booklet"] .book-cover {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 18px;
+  bottom: 24px;
+  left: 50%;
+  width: calc(50% - 32px);
+  z-index: 25;
+  pointer-events: none;
+  transform-origin: left center;
+  transform: rotateY(-180deg);
+  backface-visibility: hidden;
+  opacity: 0;
+  border: 3px solid rgb(78, 44, 18);
+  border-radius: 0 6px 6px 0;
+  box-shadow:
+    inset 0 0 0 10px rgb(34, 14, 7),
+    inset 0 0 0 12px var(--gold),
+    inset 0 0 42px rgba(0, 0, 0, 0.85),
+    18px 22px 36px rgba(0, 0, 0, 0.92);
+  background:
+    radial-gradient(ellipse at 30% 35%, rgba(255, 175, 75, 0.16), rgba(14, 6, 2, 0.92) 85%),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='l'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4'/%3E%3CfeColorMatrix values='0.3 0 0 0 0.12 0 0.14 0 0 0.04 0 0 0.08 0 0.02 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23l)'/%3E%3C/svg%3E"),
+    rgb(32, 13, 7);
+}
+
+/* Brass corner trim & left spine ribs */
+body[data-theme="booklet"] .book-cover::before {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border: 1px solid rgba(218, 165, 32, 0.45);
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 18%,
+      rgba(16, 6, 3, 0.75) 18% 19.5%,
+      rgba(218, 165, 32, 0.35) 19.5% 20.2%,
+      transparent 20.2% 36%
+    ) left / 20px 100% no-repeat;
+}
+
+/* Centered Embossed Brass Title Plate */
+body[data-theme="booklet"] .brass-plate {
+  position: relative;
+  z-index: 2;
+  max-width: 82%;
+  padding: 16px 28px;
+  font: 700 26px/1.15 var(--font-display);
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  text-align: center;
+  color: rgb(42, 24, 6);
+  text-shadow:
+    0 1px 0 rgba(255, 232, 150, 0.72),
+    0 -1px 1px rgba(18, 8, 2, 0.85);
+  border: 2px solid rgb(120, 82, 22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 175, 0.75),
+    inset 0 -2px 4px rgba(56, 32, 6, 0.85),
+    0 0 0 4px rgb(34, 14, 7),
+    0 0 0 5px rgba(218, 165, 32, 0.55),
+    0 10px 22px rgba(0, 0, 0, 0.85);
+  background:
+    radial-gradient(circle at 12px 12px, rgb(64, 40, 10) 2px, rgba(255, 232, 150, 0.65) 3px, transparent 4px),
+    radial-gradient(circle at calc(100% - 12px) 12px, rgb(64, 40, 10) 2px, rgba(255, 232, 150, 0.65) 3px, transparent 4px),
+    radial-gradient(circle at 12px calc(100% - 12px), rgb(64, 40, 10) 2px, rgba(255, 232, 150, 0.65) 3px, transparent 4px),
+    radial-gradient(circle at calc(100% - 12px) calc(100% - 12px), rgb(64, 40, 10) 2px, rgba(255, 232, 150, 0.65) 3px, transparent 4px),
+    linear-gradient(
+      145deg,
+      rgb(228, 184, 84) 0%,
+      rgb(176, 128, 42) 38%,
+      rgb(214, 168, 72) 56%,
+      rgb(138, 94, 24) 100%
+    );
+}
+
+@keyframes bookCoverFoldAndCenter {
+  0% {
+    opacity: 0;
+    transform: rotateY(-180deg) translateX(0) scale(1);
+  }
+  12% {
+    opacity: 1;
+    transform: rotateY(-95deg) translateX(0) scale(1);
+  }
+  /* 1. Front cover folds over from left and slams shut onto right half (~1.06s) */
+  28% {
+    opacity: 1;
+    transform: rotateY(0deg) translateX(0) scale(1);
+  }
+  33% {
+    transform: rotateY(-3deg) translateX(0) scale(1);
+  }
+  38% {
+    transform: rotateY(0deg) translateX(0) scale(1);
+  }
+  /* 2. Zoom out and slide to center of the dark wood table (~2.13s) */
+  56%, 82% {
+    opacity: 1;
+    transform: translateX(-50%) scale(0.62);
+    box-shadow:
+      inset 0 0 0 10px rgb(34, 14, 7),
+      inset 0 0 0 12px var(--gold),
+      0 26px 56px rgba(0, 0, 0, 0.96);
+  }
+  /* 3. Reset quietly while screen is dark before unfading */
+  86%, 100% {
+    opacity: 0;
+    transform: rotateY(-180deg) translateX(0) scale(1);
+  }
+}
+
+body[data-theme="booklet"] .workspace.book-folding .book-cover {
+  animation: bookCoverFoldAndCenter 3.8s cubic-bezier(0.32, 0, 0.2, 1) forwards;
 }
 
 body[data-theme="booklet"] .workspace::before,
@@ -428,7 +565,7 @@ body[data-theme="booklet"] .workspace::after {
   z-index: 2;
 }
 
-/* Far Deeper Cuts & Torn Corners per Page */
+/* Deep Jagged Tears & Candlelit Parchment Page */
 body[data-theme="booklet"] .editor-pane {
   border: none;
   clip-path: polygon(

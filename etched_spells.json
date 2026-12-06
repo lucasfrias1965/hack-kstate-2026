@@ -1,27 +1,5 @@
 {
   "slots": {
-    "k": {
-      "name": "Starlight Nova",
-      "element": "starlight",
-      "mana_cost": 8,
-      "effects": [
-        {
-          "kind": "aoe",
-          "radius": 3,
-          "damage": 16
-        },
-        {
-          "kind": "status",
-          "effect": "burn",
-          "duration": 2
-        },
-        {
-          "kind": "status",
-          "effect": "chill",
-          "duration": 1
-        }
-      ]
-    },
     "j": {
       "name": "Candy Cane Barrage",
       "element": "peppermint",
@@ -81,6 +59,28 @@
           "range": 4,
           "damage": 6,
           "persistent": true
+        }
+      ]
+    },
+    "k": {
+      "name": "Starlight Nova",
+      "element": "starlight",
+      "mana_cost": 8,
+      "effects": [
+        {
+          "kind": "aoe",
+          "radius": 3,
+          "damage": 16
+        },
+        {
+          "kind": "status",
+          "effect": "burn",
+          "duration": 2
+        },
+        {
+          "kind": "status",
+          "effect": "chill",
+          "duration": 1
         }
       ]
     }

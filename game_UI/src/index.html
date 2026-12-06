@@ -13,6 +13,8 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-theme="booklet">
+    <div class="fade-curtain" id="fadeCurtain" aria-hidden="true"></div>
+
     <header class="topbar">
       <div class="brand-wrap">
         <span id="grimoireTitle" class="brand" spellcheck="false">Wizard's Grimoire</span>
@@ -35,7 +37,11 @@
       </div>
     </header>
 
-    <main class="workspace">
+    <main class="workspace" id="workspace">
+      <div class="wood-table" id="woodTable" aria-hidden="true"></div>
+      <div class="book-cover" id="bookCover" aria-hidden="true">
+        <div class="brass-plate" id="coverPlate">Winter Nightmare</div>
+      </div>
       <section class="editor-pane" data-page="i">
         <div id="editor"></div>
         <footer class="statusbar" id="statusBar">
@@ -59,7 +65,7 @@
           <ul>
             <li><code>let dmg = 8</code> — Declare a variable (supports numbers, <code>"strings"</code>, <code>true/false</code>, and <code>+</code> / <code>-</code>)</li>
             <li><code>repeat 3:</code> — Repeat indented spell lines (up to 10×)</li>
-            <li><code>name "Title"</code> &amp; <code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
+            <li><code>name "Title"</code> & <code>element "frost"</code> — <code>frost</code>, <code>peppermint</code>, <code>starlight</code></li>
             <li><code>projectile range=4 damage=dmg persistent=true</code> — (+1 mana per 4 dmg, +1 if persistent)</li>
             <li><code>aoe radius=2 damage=dmg</code> — (+2 base mana, +1 per 4 dmg)</li>
             <li><code>apply "freeze" duration=2</code> — (+1 mana)</li>
@@ -88,7 +94,7 @@
           <div class="setting-row">
             <div>
               <strong>Candle Ambience</strong>
-              <p class="hint">Subtle flame crackle, quill scratch, and page rustle in Grimoire mode.</p>
+              <p class="hint">Subtle flame crackle, quill scratch, and tome sound effects.</p>
             </div>
             <button id="soundBtn" class="btn-secondary">Sound: Off</button>
           </div>
