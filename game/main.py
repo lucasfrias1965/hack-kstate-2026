@@ -8,14 +8,16 @@ import json
 import re
 
 
-OBSTACLES = []   # (entity, blocker_radius) pairs terrain registers itself in -- see resolve_collisions()
+OBSTACLES = []   # (x, z, blocker_radius) terrain registers itself in -- see resolve_collisions()
+# Stored as plain (x, z) floats, not a live entity reference, so it stays correct regardless of
+# how an obstacle's own node is manipulated after creation -- these things never move once placed.
 SKELETONS = []   # every living Skeleton -- spells look through this to find something to hit
 
 def resolve_collisions(entity, radius):
 	"""Simple circle-vs-circle collision: push `entity` back out of anything it's overlapping."""
-	for obstacle, obstacle_radius in OBSTACLES:
-		dx = entity.x - obstacle.x
-		dz = entity.z - obstacle.z
+	for ox, oz, obstacle_radius in OBSTACLES:
+		dx = entity.x - ox
+		dz = entity.z - oz
 		min_dist = radius + obstacle_radius
 		dist = math.hypot(dx, dz)
 		if dist >= min_dist:
@@ -25,6 +27,29 @@ def resolve_collisions(entity, radius):
 		push = (min_dist - dist) / dist
 		entity.x += dx * push
 		entity.z += dz * push
+
+
+def spot_is_clear(x, z, radius, margin=1.5):
+	"""Would something of this radius fit at (x, z) with a walkable gap around every neighbor?
+
+	`margin` is the guaranteed free gap left between surfaces -- comfortably more than the
+	player's own collision radius, so pockets of terrain can never pack tight enough to wall
+	off a path or box the player (or the chest) in."""
+	return all(math.hypot(x - ox, z - oz) >= r + radius + margin for ox, oz, r in OBSTACLES)
+
+
+def find_clear_spot(radius, span, clearing=0, center_x=0, center_z=0, margin=1.5, tries=40):
+	"""Random spot inside +/-span of (center_x, center_z), at least `clearing` away from that
+	center, that passes spot_is_clear. Returns (x, z), or None if nothing opened up in time --
+	callers should just skip placing that piece rather than force it somewhere unsafe."""
+	for _ in range(tries):
+		x = center_x + random.uniform(-span, span)
+		z = center_z + random.uniform(-span, span)
+		if clearing and math.hypot(x - center_x, z - center_z) < clearing:
+			continue
+		if spot_is_clear(x, z, radius, margin):
+			return x, z
+	return None
 
 #------------------------------------------------------------------
 # WIZARD'S GRIMOIRE -- a tiny scripting language for player-authored spells.
@@ -290,7 +315,7 @@ class Bobcat(Entity):
 		self.sprint = 2.0
 		self.actor.setH(180)
 		self.scale = (0.5, 0.5, 0.5)
-		self.step_sound = Audio("assets/walkingstuff.wav", autoplay=False, volume=0.4)
+		self.step_sound = Audio("assets/walkingstuff.wav", autoplay=False, loop=True, volume=0.4)
 		self.last_step = -1
 
 		head_joint = self.actor.exposeJoint(None, "modelRoot", "head")   # tracks the animated head bone
@@ -310,12 +335,15 @@ class Bobcat(Entity):
 		self.last_cast = ''
 		self.last_cast_timer = 0
 
-		self.on_death = None   # optional callback the main block hooks a screen fade into
+		self.on_death = None   # optional callbacks the main block hooks screen fades into
+		self.on_win = None
 
 		self.actor_state("idle")
 
 	def win(self):
 		self.won = True
+		if self.on_win:
+			self.on_win()
 
 	def cast(self, hotkey):                 # a grimoire hotkey was pressed -- see input() in the main block
 		if self.dead or self.won:
@@ -399,7 +427,7 @@ class Bobcat(Entity):
 		self.rotation_y += diff * min(1, 8 * time.dt)
 
 		facing = max(0, math.cos(math.radians(diff)))   # turn first, then stride
-		self.position += self.forward * 4 * hurry * facing * self.scale_x * time.dt
+		self.position += self.forward * 6 * hurry * facing * self.scale_x * time.dt
 
 		resolve_collisions(self, .4 * self.scale_x)     # can't walk through mountains/rocks/trees
 
@@ -536,6 +564,7 @@ class Skeleton(Entity):
         	self.walk_sound.stop()
         	self.actor.stop()
         	self.actor.hide()                                     # swap the mesh for a burst of bone fragments
+        	self.target.mana += 5
         	Audio("assets/enemydie.mp3", autoplay=True, auto_destroy=True)
 
         	bone_color = color.hex('#d8cdb0')
@@ -590,6 +619,8 @@ class Snowfall(Entity):
 
 
 class DeadTree(Entity):
+	RADIUS = .35   # blocker radius per unit of scale -- exposed so the spawner can space these out
+
 	def __init__(self, **kwargs):
 		super().__init__(model=None, **kwargs)
 		bark = color.hex('#241c16')
@@ -607,11 +638,13 @@ class DeadTree(Entity):
 				rotation=(random.uniform(25, 65), random.uniform(0, 360), 0))
 
 		self.rotation_y = random.uniform(0, 360)
-		OBSTACLES.append((self, .35 * self.scale_x))
-		self.flatten_strong()   # merge trunk+branches into far fewer draw calls -- this is purely static geometry
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
+		# (no flatten_strong() -- see the note on Rock below; it's not safe for any of these)
 
 
 class Rock(Entity):
+	RADIUS = .6
+
 	def __init__(self, **kwargs):
 		super().__init__(model=None, **kwargs)
 		stone = color.hex('#565a62')
@@ -621,12 +654,18 @@ class Rock(Entity):
 				scale=random.uniform(.25, .6),
 				rotation=(random.uniform(0, 360), random.uniform(0, 360), random.uniform(0, 360)))
 		self.rotation_y = random.uniform(0, 360)
-		OBSTACLES.append((self, .6 * self.scale_x))
-		self.flatten_strong()
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
+		# These used to call self.flatten_strong() (merge each cluster's children into one draw
+		# call, for performance). Turned out to be the cause of exactly the "giant shapes blocking
+		# everything" bug: confirmed with a fixed random seed, identical map, flatten_strong() the
+		# only thing toggled -- with it, scattered terrain randomly bakes into a single enormous,
+		# mangled mesh; without it, the same map renders correctly. Removed everywhere it was used.
 
 
 class Cabin(Entity):
 	"""A derelict one-room cabin, built from cubes like the rest of the scenery."""
+	RADIUS = 1.7
+
 	def __init__(self, **kwargs):
 		super().__init__(model=None, **kwargs)
 		wood = color.hex('#3b2e22')
@@ -639,18 +678,26 @@ class Cabin(Entity):
 			position=(0, .58, d / 2 + .04))                                                            # door
 		Entity(parent=self, model='cube', color=dark_wood, scale=(.5, .5, .08),
 			position=(-w / 2 + .1, h - .55, d / 2 + .04))                                               # boarded window
-		# peaked roof: two sloped panels meeting at a ridge
-		Entity(parent=self, model='cube', color=roof, scale=(w + .5, .12, d / 2 + .35),
-			position=(0, h + .28, -d / 4 - .05), rotation=(22, 0, 0))
-		Entity(parent=self, model='cube', color=roof, scale=(w + .5, .12, d / 2 + .35),
-			position=(0, h + .28, d / 4 + .05), rotation=(-22, 0, 0))
+		# peaked roof: two panels, each hinged at its own eave (origin at the base-back corner of the
+		# panel) and tilted up to meet at a shared ridge above the middle of the building. (The
+		# previous version had the tilt backwards -- panels dove through the wall into the ground
+		# instead of rising to a peak; verified the fix with an isolated, axis-labeled render.)
+		roof_overhang = .35
+		roof_rise = .9
+		roof_run = d / 2 + roof_overhang
+		roof_length = math.hypot(roof_run, roof_rise)
+		roof_angle = math.degrees(math.atan2(roof_rise, roof_run))
+		for side in (-1, 1):
+			Entity(parent=self, model='cube', color=roof, scale=(w + 2 * roof_overhang, .12, roof_length),
+				origin=(0, -.5, -.5), position=(0, h, side * d / 2), rotation=(-roof_angle, 0, 0))
 
 		self.rotation_y = random.uniform(0, 360)
-		OBSTACLES.append((self, 1.7 * self.scale_x))
-		self.flatten_strong()
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
 
 
 class Gravestone(Entity):
+	RADIUS = .3
+
 	def __init__(self, **kwargs):
 		super().__init__(model=None, **kwargs)
 		stone = color.hex('#6b6f76')
@@ -660,8 +707,7 @@ class Gravestone(Entity):
 
 		self.rotation_y = random.uniform(0, 360)
 		self.rotation_z = random.uniform(-7, 7)   # weathered, leaning slightly
-		OBSTACLES.append((self, .3 * self.scale_x))
-		self.flatten_strong()
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
 
 
 class SnowMound(Entity):
@@ -673,27 +719,45 @@ class SnowMound(Entity):
 
 class Mountain(Entity):
 	"""A cluster of oversized, snow-capped rock peaks -- used to ring the edge of the map."""
-	def __init__(self, **kwargs):
+	RADIUS = 6
+	VISIBLE_RANGE = 22   # the camera is orthographic, so distant objects DON'T shrink or get smaller
+	                     # with distance like they would in perspective -- a 17-unit-tall mountain
+	                     # looks exactly as huge whether it's 5 units away or 50. Left alone, every
+	                     # mountain in the whole ring would loom over the view no matter where the
+	                     # player stood. Hiding ones the player isn't actually near keeps them a
+	                     # border you walk up to, not a wall that blocks the view from the center.
+
+	def __init__(self, target=None, **kwargs):
 		super().__init__(model=None, **kwargs)
+		self.target = target
 		rock = color.hex('#454a54')
 		snow = color.hex('#eef2f9')                       # bright cap so the border reads clearly at a distance
 		for _ in range(random.randint(3, 5)):
 			h = random.uniform(9, 17)
-			px, pz = random.uniform(-3, 3), random.uniform(-3, 3)
+			# keep peaks tucked close to center -- offset + radius must stay inside RADIUS, or the
+			# visual silhouette sprawls past its own collision circle and into the walkable interior
+			px, pz = random.uniform(-1.3, 1.3), random.uniform(-1.3, 1.3)
 			Entity(parent=self, model='icosphere', color=rock,
 				position=(px, h * .3, pz),
-				scale=(random.uniform(3, 5.5), h, random.uniform(3, 5.5)))
+				scale=(random.uniform(2.2, 3.8), h, random.uniform(2.2, 3.8)))
 			Entity(parent=self, model='icosphere', color=snow,
 				position=(px, h * .72, pz),
-				scale=(random.uniform(1.4, 2.4), h * .4, random.uniform(1.4, 2.4)))
+				scale=(random.uniform(1.0, 1.8), h * .4, random.uniform(1.0, 1.8)))
 		self.rotation_y = random.uniform(0, 360)
-		OBSTACLES.append((self, 6 * self.scale_x))
-		self.flatten_strong()
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
+
+	def update(self):
+		if self.target is None:
+			return
+		near = math.hypot(self.target.x - self.x, self.target.z - self.z) <= self.VISIBLE_RANGE
+		if near != self.visible:            # avoid poking the node every single frame once settled
+			self.visible = near
 
 
 class Chest(Entity):
 	UNLOCK_SKULLS = Bobcat.KILLS_TO_WIN   # ten skulls, same count the HUD/sign advertise
 	INTERACT_RANGE = 2.2
+	RADIUS = .75
 
 	def __init__(self, target=None, **kwargs):
 		super().__init__(model=None, **kwargs)
@@ -714,7 +778,7 @@ class Chest(Entity):
 		self.sign = Text(parent=self, text='Ten skulls to leave', billboard=True, origin=(0, 0),
 			position=(0, 1.5, 0), scale=22, color=color.hex('#ffcf7a'), background=True)
 
-		OBSTACLES.append((self, .75 * self.scale_x))
+		OBSTACLES.append((self.x, self.z, self.RADIUS * self.scale_x))
 
 	def update(self):
 		if not self.locked or self.target is None or self.target.dead:
@@ -804,67 +868,59 @@ if __name__ == "__main__":
     Floor()
     Snowfall()
 
+    # mountains first: everything placed after this naturally keeps clear of the border too,
+    # since find_clear_spot/spot_is_clear check against the whole (growing) OBSTACLES list.
+    MOUNTAIN_RING = 46                     # a jagged ring of peaks around the edge of the playable area --
+    mountain_count = 26                    # kept tight to the ring (see Mountain) so they stay a border,
+    for i in range(mountain_count):        # not something that sprawls into and blocks the interior view
+        angle = math.radians(360 / mountain_count * i + random.uniform(-6, 6))
+        rad = MOUNTAIN_RING + random.uniform(-2, 3)
+        Mountain(position=(rad * math.sin(angle), 0, rad * math.cos(angle)),
+                 scale=random.uniform(.8, 1.2), target=bobby)
+        # (mountains are meant to pack together into a solid border -- no spacing check here)
+
     for _ in range(90):
-        x = random.uniform(-45, 45)
-        z = random.uniform(-45, 45)
-        if x * x + z * z < 8 * 8:          # keep a clearing around the spawn point
-            continue
-        DeadTree(position=(x, 0, z), scale=random.uniform(.8, 1.5))
+        scale = random.uniform(.8, 1.5)
+        spot = find_clear_spot(DeadTree.RADIUS * scale, span=45, clearing=8)
+        if spot:
+            DeadTree(position=(spot[0], 0, spot[1]), scale=scale)
 
     for _ in range(70):
-        x = random.uniform(-43, 43)
-        z = random.uniform(-43, 43)
-        if x * x + z * z < 6 * 6:
-            continue
-        Rock(position=(x, 0, z), scale=random.uniform(.6, 1.3))
+        scale = random.uniform(.6, 1.3)
+        spot = find_clear_spot(Rock.RADIUS * scale, span=43, clearing=6)
+        if spot:
+            Rock(position=(spot[0], 0, spot[1]), scale=scale)
 
     for _ in range(6):
-        x = random.uniform(-40, 40)
-        z = random.uniform(-40, 40)
-        if x * x + z * z < 9 * 9:
-            continue
-        Cabin(position=(x, 0, z), scale=random.uniform(.85, 1.2))
+        scale = random.uniform(.85, 1.2)
+        spot = find_clear_spot(Cabin.RADIUS * scale, span=40, clearing=9)
+        if spot:
+            Cabin(position=(spot[0], 0, spot[1]), scale=scale)
 
     for _ in range(30):
-        x = random.uniform(-43, 43)
-        z = random.uniform(-43, 43)
-        if x * x + z * z < 5 * 5:
-            continue
-        Gravestone(position=(x, 0, z), scale=random.uniform(.8, 1.3))
+        scale = random.uniform(.8, 1.3)
+        spot = find_clear_spot(Gravestone.RADIUS * scale, span=43, clearing=5)
+        if spot:
+            Gravestone(position=(spot[0], 0, spot[1]), scale=scale)
 
-    for _ in range(60):
+    for _ in range(60):                    # purely decorative, no collider -- fine to overlap anything
         x = random.uniform(-43, 43)
         z = random.uniform(-43, 43)
         if x * x + z * z < 5 * 5:
             continue
         SnowMound(position=(x, -.15, z))
 
-    MOUNTAIN_RING = 46                     # a jagged ring of peaks around the edge of the playable area
-    mountain_count = 26
-    for i in range(mountain_count):
-        angle = math.radians(360 / mountain_count * i + random.uniform(-6, 6))
-        rad = MOUNTAIN_RING + random.uniform(-3, 5)
-        Mountain(position=(rad * math.sin(angle), 0, rad * math.cos(angle)),
-                 scale=random.uniform(.8, 1.4))
-
     skeletons = []
-    for _ in range(8):
-        x = random.uniform(-40, 40)
-        z = random.uniform(-40, 40)
-        if x * x + z * z < 10 * 10:        # don't bury one right under the player
-            continue
-        skeletons.append(Skeleton(position=(x, 0.5, z), target=bobby))
+    for _ in range(50):
+        spot = find_clear_spot(.6, span=40, clearing=10)   # .6 ~= a skeleton's own collision radius
+        if spot:
+            skeletons.append(Skeleton(position=(spot[0], 0.5, spot[1]), target=bobby))
 
-    x, z = bobby.x, bobby.z
-    for _ in range(30):                    # pick a spot near the bobcat, clear of any obstacle, so it's easy to find
-        angle = random.uniform(0, 2 * math.pi)
-        rad = random.uniform(4, 9)
-        cx = bobby.x + rad * math.sin(angle)
-        cz = bobby.z + rad * math.cos(angle)
-        if all(math.hypot(cx - o.x, cz - o.z) >= r + 1.2 for o, r in OBSTACLES):
-            x, z = cx, cz
-            break
-    chest = Chest(position=(x, 0, z), target=bobby)
+    # the chest: close to the bobcat and guaranteed reachable, same spacing rule as everything else
+    spot = find_clear_spot(Chest.RADIUS, span=9, clearing=4, center_x=bobby.x, center_z=bobby.z, tries=60)
+    if spot is None:                       # last resort if the area right around spawn is unusually packed
+        spot = (bobby.x + 10, bobby.z)
+    chest = Chest(position=(spot[0], 0, spot[1]), target=bobby)
 
     def skull_icon(position):                     # small bone-colored skull: circle + two eye sockets
         bone, dark = color.hex('#e8e2cf'), color.hex('#17140f')
@@ -893,11 +949,17 @@ if __name__ == "__main__":
                       scale=1.4, color=color.hex('#9ecbff'), background=True)
 
     death_fade = Entity(parent=camera.ui, model='quad', color=color.black, scale=(40, 40), z=.1, alpha=0)
+    win_fade = Entity(parent=camera.ui, model='quad', color=color.black, scale=(40, 40), z=.1, alpha=0)
 
     def handle_death():
         death_fade.animate('alpha', 1, duration=1.8, delay=.4, curve=curve.in_quad)
         invoke(application.quit, delay=4)   # let the fade + "YOU DIED" play out, then close the game
     bobby.on_death = handle_death
+
+    def handle_win():
+        win_fade.animate('alpha', 1, duration=1.8, delay=.4, curve=curve.in_quad)
+        invoke(application.quit, delay=4)   # let the fade + "YOU WIN" play out, then close the game
+    bobby.on_win = handle_win
 
     chest_prompt = Text(text='', position=(0, -.3), origin=(0, 0), scale=1.3,
                          color=color.hex('#ffcf7a'), background=True, enabled=False)
@@ -930,15 +992,15 @@ if __name__ == "__main__":
 
     def update_hud():
         death_text.enabled = bobby.dead
-        if bobby.dead:
-            for e in gameplay_hud:               # just the fade + "YOU DIED" once you've died
+        win_text.enabled = bobby.won
+        if bobby.dead or bobby.won:               # just the fade + "YOU DIED"/"YOU WIN" from here on
+            for e in gameplay_hud:
                 e.enabled = False
             return
 
         health_bar_fg.scale_x = .22 * max(bobby.health, 0) / Bobcat.MAX_HEALTH
         skulls_text.text = f'{bobby.kills}/{Bobcat.KILLS_TO_WIN}'
         mana_text.text = f'{int(bobby.mana)}/{bobby.MAX_MANA}'
-        win_text.enabled = bobby.won
 
         cast_text.enabled = bobby.last_cast_timer > 0
         if cast_text.enabled:
